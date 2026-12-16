@@ -16,6 +16,46 @@ pub struct Camera {
     pub user: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    System,
+    English,
+    Portuguese,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Sensitivity {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Settings {
+    pub language: Language,
+    pub light: bool,
+    pub motion: bool,
+    pub sensitivity: Sensitivity,
+}
+
+impl Settings {
+    pub fn load() -> Result<Self> {
+        match fs::read(catalog_path()?.with_file_name("settings.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).context("Cannot load settings"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e).context("Cannot load settings"),
+        }
+    }
+
+    pub fn save(&self) -> Result<()> {
+        write_json(catalog_path()?.with_file_name("settings.json"), self)
+            .context("Cannot save settings")
+    }
+}
+
 fn catalog_path() -> Result<PathBuf> {
     let home = std::env::var_os("HOME").context("HOME is unset")?;
     Ok(PathBuf::from(home).join(".config/onvif-viewer/cameras.json"))
@@ -143,10 +183,13 @@ fn normalize_url(raw: &str) -> Result<String> {
 }
 
 fn save(cameras: &[Camera]) -> Result<()> {
-    let path = catalog_path()?;
+    write_json(catalog_path()?, cameras)
+}
+
+fn write_json(path: PathBuf, value: &(impl Serialize + ?Sized)) -> Result<()> {
     let dir = path.parent().context("catalog path has no parent")?;
     fs::create_dir_all(dir).context("cannot create camera catalog directory")?;
-    let bytes = serde_json::to_vec_pretty(cameras).context("cannot encode camera catalog")?;
+    let bytes = serde_json::to_vec_pretty(value).context("cannot encode camera catalog")?;
     let tmp = dir.join(format!(".cameras-{}.tmp", Uuid::new_v4()));
     let result = (|| -> Result<()> {
         let mut options = fs::OpenOptions::new();
@@ -173,6 +216,26 @@ fn save(cameras: &[Camera]) -> Result<()> {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+    #[rstest::rstest]
+    fn settings_round_trip_and_default_missing_fields() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"language":"Portuguese","motion":true}"#).unwrap();
+        assert_eq!(
+            settings,
+            Settings {
+                language: Language::Portuguese,
+                motion: true,
+                ..Default::default()
+            }
+        );
+        let path = std::env::temp_dir().join(format!("onvif-{}.json", Uuid::new_v4()));
+        write_json(path.clone(), &settings).unwrap();
+        let saved: Settings = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        fs::remove_file(path).unwrap();
+        assert_eq!(saved, settings);
+        assert!(serde_json::from_str::<Settings>(r#"{"sensitivity":"unknown"}"#).is_err());
+    }
+
     #[rstest::rstest]
     fn validates_urls_and_normalizes_device_service() {
         assert_eq!(
