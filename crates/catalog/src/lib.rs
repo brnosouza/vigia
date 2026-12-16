@@ -1,6 +1,11 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, path::PathBuf, process::{Command, Stdio}};
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -28,16 +33,25 @@ pub fn load() -> Result<Vec<Camera>> {
 pub fn add(name: &str, url: &str, user: &str, password: &str) -> Result<Camera> {
     let name = name.trim();
     let user = user.trim();
-    if name.is_empty() || user.is_empty() || password.is_empty() {
-        bail!("name, username, and password are required")
+    if name.is_empty() || user.is_empty() != password.is_empty() {
+        bail!("name is required, and username and password must both be set or both be empty")
     }
     let url = normalize_url(url)?;
-    let cam = Camera { id: Uuid::new_v4().to_string(), name: name.into(), url, user: user.into() };
-    secret("store", &cam.id, Some(password))?;
+    let cam = Camera {
+        id: Uuid::new_v4().to_string(),
+        name: name.into(),
+        url,
+        user: user.into(),
+    };
     let mut cameras = load()?;
+    if !password.is_empty() {
+        secret("store", &cam.id, Some(password))?;
+    }
     cameras.push(cam.clone());
     if let Err(e) = save(&cameras) {
-        let _ = secret("clear", &cam.id, None);
+        if !password.is_empty() {
+            let _ = secret("clear", &cam.id, None);
+        }
         return Err(e);
     }
     Ok(cam)
@@ -45,55 +59,87 @@ pub fn add(name: &str, url: &str, user: &str, password: &str) -> Result<Camera> 
 
 impl Camera {
     pub fn password(&self) -> Result<String> {
+        if self.user.is_empty() {
+            return Ok(String::new());
+        }
         let output = Command::new("secret-tool")
             .args(["lookup", "app", "onvif-viewer", "camera", &self.id])
-            .output().context("secret service unavailable")?;
-        if !output.status.success() { bail!("camera password unavailable") }
+            .output()
+            .context("secret service unavailable")?;
+        if !output.status.success() {
+            bail!("camera password unavailable")
+        }
         String::from_utf8(output.stdout).context("stored password is invalid")
     }
 
     pub fn remove(&self) -> Result<()> {
         let mut cameras = load()?;
+        let before = cameras.len();
+        if !cameras.iter().any(|c| c.id == self.id) {
+            bail!("camera no longer exists")
+        }
         cameras.retain(|c| c.id != self.id);
-        if cameras.len() == load()?.len() { bail!("camera no longer exists") }
+        if before == cameras.len() {
+            bail!("camera no longer exists")
+        }
         save(&cameras)?;
-        secret("clear", &self.id, None)
+        if !self.user.is_empty() {
+            secret("clear", &self.id, None)?;
+        }
+        Ok(())
     }
 }
 
 fn secret(action: &str, id: &str, password: Option<&str>) -> Result<()> {
     let mut child = if action == "store" {
-        Command::new("secret-tool").args(["store", "--label=ONVIF camera password", "app", "onvif-viewer", "camera", id]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+        Command::new("secret-tool")
+            .args([
+                "store",
+                "--label=ONVIF camera password",
+                "app",
+                "onvif-viewer",
+                "camera",
+                id,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
     } else {
-        Command::new("secret-tool").args(["clear", "app", "onvif-viewer", "camera", id]).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
-    }.context("secret service unavailable")?;
+        Command::new("secret-tool")
+            .args(["clear", "app", "onvif-viewer", "camera", id])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+    .context("secret service unavailable")?;
     if let Some(password) = password {
-        child.stdin.take().context("cannot pass password to secret service")?.write_all(password.as_bytes()).context("cannot store camera password")?;
+        child
+            .stdin
+            .take()
+            .context("cannot pass password to secret service")?
+            .write_all(password.as_bytes())
+            .context("cannot store camera password")?;
     }
     let status = child.wait().context("secret service failed")?;
-    if !status.success() { bail!("secret service rejected camera credentials") }
+    if !status.success() {
+        bail!("secret service rejected camera credentials")
+    }
     Ok(())
 }
 
 fn normalize_url(raw: &str) -> Result<String> {
-    let raw = raw.trim();
-    let (scheme, rest) = raw.split_once("://").context("camera URL must use http or https")?;
-    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") { bail!("camera URL must use http or https") }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.is_empty() || authority.contains('@') || authority.chars().any(char::is_whitespace) {
-        bail!("camera URL has invalid host or embedded credentials")
+    let mut url = url::Url::parse(raw.trim()).context("camera URL is invalid")?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        bail!("camera URL must use http or https and include a host")
     }
-    let authority_host = authority.trim_start_matches('[').split(']').next().unwrap_or(authority).split(':').next().unwrap_or_default();
-    if authority_host.is_empty() { bail!("camera URL has invalid host") }
-    let suffix = &rest[authority.len()..];
-    let path_end = suffix.find(['?', '#']).unwrap_or(suffix.len());
-    let (path, query) = suffix.split_at(path_end);
-    let path = if path.is_empty() || path == "/" {
-        "/onvif/device_service"
-    } else {
-        path
-    };
-    Ok(format!("{}://{}{}{}", scheme.to_ascii_lowercase(), authority, path, query))
+    if !url.username().is_empty() || url.password().is_some() {
+        bail!("camera URL must not contain credentials")
+    }
+    if url.path().is_empty() || url.path() == "/" {
+        url.set_path("/onvif/device_service");
+    }
+    Ok(url.into())
 }
 
 fn save(cameras: &[Camera]) -> Result<()> {
@@ -103,13 +149,20 @@ fn save(cameras: &[Camera]) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(cameras).context("cannot encode camera catalog")?;
     let tmp = dir.join(format!(".cameras-{}.tmp", Uuid::new_v4()));
     let result = (|| -> Result<()> {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).context("cannot create temporary catalog")?;
-        file.write_all(&bytes).context("cannot write camera catalog")?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .context("cannot create temporary catalog")?;
+        file.write_all(&bytes)
+            .context("cannot write camera catalog")?;
         file.sync_all().context("cannot sync camera catalog")?;
         fs::rename(&tmp, &path).context("cannot replace camera catalog")?;
         Ok(())
     })();
-    if result.is_err() { let _ = fs::remove_file(tmp); }
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
     result
 }
 
@@ -118,8 +171,14 @@ mod tests {
     use super::*;
     #[test]
     fn validates_urls_and_normalizes_device_service() {
-        assert_eq!(normalize_url("http://192.168.1.5/").unwrap(), "http://192.168.1.5/onvif/device_service");
-        assert_eq!(normalize_url("https://cam.local/onvif/device_service").unwrap(), "https://cam.local/onvif/device_service");
+        assert_eq!(
+            normalize_url("http://192.168.1.5/").unwrap(),
+            "http://192.168.1.5/onvif/device_service"
+        );
+        assert_eq!(
+            normalize_url("https://cam.local/onvif/device_service").unwrap(),
+            "https://cam.local/onvif/device_service"
+        );
         assert!(normalize_url("ftp://cam/").is_err());
         assert!(normalize_url("http://user:pass@cam/").is_err());
     }
