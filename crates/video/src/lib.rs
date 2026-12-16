@@ -68,7 +68,7 @@ impl Drop for Feed {
     }
 }
 
-pub fn start(uri: &str, user: &str, password: &str) -> Result<Feed> {
+fn playlist(uri: &str, user: &str, password: &str) -> Result<String> {
     let mut url = Url::parse(uri).context("invalid RTSP URL")?;
     if !matches!(url.scheme(), "rtsp" | "rtsps") || url.host_str().is_none() {
         bail!("URL must use rtsp or rtsps and include a host");
@@ -82,13 +82,18 @@ pub fn start(uri: &str, user: &str, password: &str) -> Result<Feed> {
     let script = format!(
         "ffconcat version 1.0\nfile '{source}'\noption rtsp_transport tcp\noption timeout 5000000\n"
     );
+    Ok(script)
+}
+
+pub fn start(uri: &str, user: &str, password: &str) -> Result<Feed> {
+    let script = playlist(uri, user, password)?;
     let mut child = Command::new("ffmpeg")
         .args([
             "-hide_banner",
             "-loglevel",
             "error",
             "-protocol_whitelist",
-            "pipe,rtsp,rtsps,tcp,udp,rtp",
+            "pipe,rtsp,rtsps,tcp,tls,rtp",
             "-safe",
             "0",
             "-f",
@@ -175,10 +180,13 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[rstest::rstest]
-    fn accepts_only_rtsp_urls_and_keeps_credentials_out_of_arguments() {
+    fn playlist_escapes_credentials_and_rejects_other_protocols() {
         assert!(start("http://camera/live", "u", "p").is_err());
-        let url = Url::parse("rtsp://camera/live").unwrap();
-        assert_eq!(url.host_str(), Some("camera"));
+        let input = playlist("rtsp://camera/live", "a@b", "p'ass").unwrap();
+        assert_eq!(
+            input.lines().nth(1),
+            Some("file 'rtsp://a%40b:p%27ass@camera/live'")
+        );
     }
 
     #[rstest::rstest]

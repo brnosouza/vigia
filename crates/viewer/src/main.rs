@@ -6,7 +6,9 @@ use gpui_component::{
     input::{Input, InputState},
 };
 
+mod player;
 struct Viewer {
+    player: Option<player::Player>,
     cameras: Vec<Camera>,
     form: Option<[Entity<InputState>; 4]>,
     found: Vec<String>,
@@ -38,6 +40,7 @@ impl Viewer {
         };
         Self {
             cameras,
+            player: None,
             form: None,
             found: vec![],
             busy: false,
@@ -185,6 +188,23 @@ impl Viewer {
                             .child(camera.url.split('?').next().unwrap_or_default().to_owned()),
                     );
                 let mut actions = row().justify_end();
+                if !confirm {
+                    actions = actions.child(
+                        Button::new(("watch", i))
+                            .primary()
+                            .label("Open feed")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                let camera = s.cameras[i].clone();
+                                s.removing = None;
+                                s.job(
+                                    cx,
+                                    move || player::Player::open(camera),
+                                    |s, player| s.player = Some(player),
+                                );
+                            })),
+                    );
+                }
                 if confirm {
                     actions = actions.child(
                         Button::new(("keep", i))
@@ -232,6 +252,11 @@ impl Viewer {
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(player) = &mut self.player {
+            return player
+                .render(window, cx, &self.message, self.busy)
+                .into_any_element();
+        }
         let mut header = row().w_full().justify_between().child(
             column()
                 .gap_1()
@@ -285,9 +310,9 @@ impl Render for Viewer {
             root = root.child(div().text_color(rgb(0xffb581)).child(self.message.clone()))
         }
         if let Some(fields) = &self.form {
-            root.child(self.add_form(fields, cx))
+            root.child(self.add_form(fields, cx)).into_any_element()
         } else {
-            root.child(self.grid(window, cx))
+            root.child(self.grid(window, cx)).into_any_element()
         }
     }
 }
