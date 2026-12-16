@@ -6,50 +6,29 @@ use ffmpeg::{
 };
 use ffmpeg_next as ffmpeg;
 use std::{
-    sync::{Arc, Mutex, Weak},
     thread,
     time::{Duration, Instant},
 };
+use tokio::sync::{mpsc, watch};
 use url::Url;
 
 const WIDTH: usize = 960;
 const HEIGHT: usize = 540;
 
-#[derive(Default)]
-struct Frames {
-    latest: Option<Vec<u8>>,
-    error: Option<anyhow::Error>,
-    motion: bool,
-    motion_until: Option<Instant>,
+pub struct Frame {
+    pub pixels: Vec<u8>,
+    pub detected: bool,
 }
 
-pub struct Feed(Arc<Mutex<Frames>>);
+pub struct Feed {
+    pub frames: mpsc::Receiver<Result<Frame>>,
+    pub motion: watch::Sender<bool>,
+}
 
-impl Feed {
-    pub fn poll(&mut self) -> Result<Option<Vec<u8>>> {
-        let mut frames = self.0.lock().unwrap();
-        if let Some(frame) = frames.latest.take() {
-            return Ok(Some(frame));
-        }
-        if let Some(error) = frames.error.take() {
-            return Err(error);
-        }
-        Ok(None)
-    }
-
-    pub fn motion(&mut self, enabled: bool) {
-        let mut frames = self.0.lock().unwrap();
-        frames.motion = enabled;
-        frames.motion_until = None;
-    }
-
-    pub fn detected(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap()
-            .motion_until
-            .is_some_and(|until| until > Instant::now())
-    }
+fn channels() -> (Feed, mpsc::Sender<Result<Frame>>, watch::Receiver<bool>) {
+    let (tx, frames) = mpsc::channel(1);
+    let (motion, enabled) = watch::channel(false);
+    (Feed { frames, motion }, tx, enabled)
 }
 
 fn stream_url(uri: &str, user: &str, password: &str) -> Result<Url> {
@@ -70,21 +49,22 @@ pub fn start(uri: &str, user: &str, password: &str) -> Result<Feed> {
     ffmpeg::init()?;
     // Native logs can contain authenticated stream URLs.
     ffmpeg::log::set_level(ffmpeg::log::Level::Quiet);
-    let feed = Feed(Arc::default());
-    let frames = Arc::downgrade(&feed.0);
+    let (feed, tx, enabled) = channels();
     thread::Builder::new()
         .name("rtsp-decoder".into())
         .spawn(move || {
-            if let Err(error) = decode(&url, &frames)
-                && let Some(out) = frames.upgrade()
-            {
-                out.lock().unwrap().error = Some(error);
+            if let Err(error) = decode(&url, &tx, enabled) {
+                let _ = tx.blocking_send(Err(error));
             }
         })?;
     Ok(feed)
 }
 
-fn decode(url: &Url, frames: &Weak<Mutex<Frames>>) -> Result<()> {
+fn decode(
+    url: &Url,
+    frames: &mpsc::Sender<Result<Frame>>,
+    enabled: watch::Receiver<bool>,
+) -> Result<()> {
     let mut options = ffmpeg::Dictionary::new();
     options.set("rtsp_transport", "tcp");
     options.set("timeout", "5000000");
@@ -92,7 +72,7 @@ fn decode(url: &Url, frames: &Weak<Mutex<Frames>>) -> Result<()> {
     let owner = frames.clone();
     let mut input = ffmpeg::format::input_with_interrupt_and_dictionary(
         url.as_str(),
-        move || owner.strong_count() == 0,
+        move || owner.is_closed(),
         options,
     )
     .context("Cannot open RTSP stream")?;
@@ -106,9 +86,10 @@ fn decode(url: &Url, frames: &Weak<Mutex<Frames>>) -> Result<()> {
         .video()?;
     let mut scaler = None;
     let mut previous = Vec::new();
+    let mut motion_until = Instant::now();
     let mut next = Instant::now();
     let mut frame = Video::empty();
-    while frames.strong_count() > 0 {
+    while !frames.is_closed() {
         let mut packet = ffmpeg::Packet::empty();
         packet.read(&mut input).context("RTSP stream ended")?;
         if packet.stream() != index {
@@ -127,21 +108,25 @@ fn decode(url: &Url, frames: &Weak<Mutex<Frames>>) -> Result<()> {
                 continue;
             }
             next = now + Duration::from_secs_f32(1. / 15.);
-            let data = convert(&frame, &mut scaler)?;
-            let Some(out) = frames.upgrade() else {
-                return Ok(());
+            // Skip scaling while the UI still has an unread frame.
+            let Ok(slot) = frames.try_reserve() else {
+                continue;
             };
-            let mut out = out.lock().unwrap();
-            if out.motion {
+            let data = convert(&frame, &mut scaler)?;
+            if *enabled.borrow() {
                 let sample = sample_luma(&data);
                 if !previous.is_empty() && has_motion(&previous, &sample) {
-                    out.motion_until = Some(now + Duration::from_millis(750));
+                    motion_until = now + Duration::from_millis(750);
                 }
                 previous = sample;
             } else {
                 previous.clear();
+                motion_until = now;
             }
-            out.latest = Some(data);
+            slot.send(Ok(Frame {
+                pixels: data,
+                detected: motion_until > now,
+            }));
         }
     }
     Ok(())
@@ -199,6 +184,24 @@ fn has_motion(old: &[u8], new: &[u8]) -> bool {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[rstest::rstest]
+    fn feed_bounds_queue_and_signals_shutdown() {
+        let (feed, tx, enabled) = channels();
+        assert_eq!(*enabled.borrow(), false);
+        feed.motion.send(true).unwrap();
+        assert_eq!(*enabled.borrow(), true);
+        tx.try_reserve().unwrap().send(Ok(Frame {
+            pixels: vec![],
+            detected: false,
+        }));
+        assert!(matches!(
+            tx.try_reserve(),
+            Err(mpsc::error::TrySendError::Full(_))
+        ));
+        drop(feed);
+        assert!(tx.is_closed());
+    }
 
     #[rstest::rstest]
     #[case(160, 90, 0, 0)]

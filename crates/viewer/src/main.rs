@@ -53,7 +53,7 @@ impl Viewer {
         &mut self,
         cx: &mut Context<Self>,
         work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
-        done: impl FnOnce(&mut Self, T) + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
         self.busy = true;
         self.message.clear();
@@ -64,7 +64,7 @@ impl Viewer {
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;
                 match result {
-                    Ok(value) => done(s, value),
+                    Ok(value) => done(s, value, cx),
                     Err(e) => s.message = e.to_string(),
                 }
                 cx.notify();
@@ -83,7 +83,7 @@ impl Viewer {
                         .label("Discover on LAN")
                         .disabled(self.busy)
                         .on_click(cx.listener(|s, _, _, cx| {
-                            s.job(cx, onvif::discover, |s, list| {
+                            s.job(cx, onvif::discover, |s, list, _| {
                                 if list.is_empty() {
                                     s.message =
                                         "No cameras found. Enter device URL manually.".into()
@@ -148,7 +148,7 @@ impl Viewer {
                             s.job(
                                 cx,
                                 move || catalog::add(&name, &url, &user, &password),
-                                |s, camera| {
+                                |s, camera, _| {
                                     s.cameras.push(camera);
                                     s.form = None;
                                 },
@@ -200,7 +200,9 @@ impl Viewer {
                                 s.job(
                                     cx,
                                     move || player::Player::open(camera),
-                                    |s, player| s.player = Some(player),
+                                    |s, connection, cx| {
+                                        s.player = Some(player::Player::start(connection, cx))
+                                    },
                                 );
                             })),
                     );
@@ -231,7 +233,7 @@ impl Viewer {
                                 s.job(
                                     cx,
                                     move || camera.remove(),
-                                    move |s, warning| {
+                                    move |s, warning, _| {
                                         s.message = warning.unwrap_or_default();
                                         s.cameras.remove(i);
                                         s.removing = None;
@@ -255,7 +257,7 @@ impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(player) = &mut self.player {
             return player
-                .render(window, cx, &self.message, self.busy)
+                .render(cx, &self.message, self.busy)
                 .into_any_element();
         }
         let mut header = row().w_full().justify_between().child(

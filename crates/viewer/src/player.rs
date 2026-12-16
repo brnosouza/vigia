@@ -5,16 +5,18 @@ use std::sync::Arc;
 pub(super) struct Player {
     crop: Crop,
     hardware: bool,
-    motion: bool,
+    motion: tokio::sync::watch::Sender<bool>,
+    detected: bool,
     name: String,
     session: Option<Arc<onvif::Session>>,
-    feed: video::Feed,
+    _playback: Task<()>,
     frame: Option<Arc<RenderImage>>,
     error: Option<String>,
 }
 
+type Connection = (String, Option<Arc<onvif::Session>>, video::Feed);
 impl Player {
-    pub(super) fn open(camera: Camera) -> anyhow::Result<Self> {
+    pub(super) fn open(camera: Camera) -> anyhow::Result<Connection> {
         let password = camera.password()?;
         let session = if camera.url.starts_with("rtsp://") {
             None
@@ -27,55 +29,70 @@ impl Player {
         };
         let uri = session.as_ref().map_or(&camera.url, |s| &s.uri);
         let feed = video::start(uri, &camera.user, &password)?;
-        Ok(Self {
-            crop: Crop::default(),
-            motion: false,
-            hardware: session.as_ref().is_some_and(|s| s.ptz),
-            name: camera.name,
-            session,
-            feed,
-            frame: None,
-            error: None,
-        })
+        Ok((camera.name, session, feed))
     }
 
-    pub(super) fn render(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Viewer>,
-        message: &str,
-        busy: bool,
-    ) -> Div {
-        if self.error.is_none() {
-            match self.feed.poll() {
-                Ok(Some(data)) => {
-                    let frame = RgbaImage::from_raw(960, 540, data).expect("decoder frame size");
-                    let frame = self.crop.apply(frame);
-                    let image = Arc::new(RenderImage::new([Frame::new(frame)]));
-                    if let Some(old) = self.frame.replace(image) {
-                        let _ = window.drop_image(old);
-                    }
+    pub(super) fn start((name, session, mut feed): Connection, cx: &mut Context<Viewer>) -> Self {
+        // Dropping the task closes the receiver and interrupts FFmpeg reads.
+        let playback = cx.spawn(async move |this, cx| {
+            while let Some(result) = feed.frames.recv().await {
+                if this
+                    .update(cx, |s, cx| {
+                        let Some(player) = s.player.as_mut() else {
+                            return;
+                        };
+                        match result {
+                            Ok(frame) => {
+                                let pixels = RgbaImage::from_raw(960, 540, frame.pixels)
+                                    .expect("decoder frame size");
+                                let image = Arc::new(RenderImage::new([Frame::new(
+                                    player.crop.apply(pixels),
+                                )]));
+                                if let Some(old) = player.frame.replace(image) {
+                                    cx.drop_image(old, None);
+                                }
+                                player.detected = frame.detected;
+                            }
+                            Err(e) => {
+                                player.error = Some(format!(
+                                    "{e}. Check URL, credentials and camera availability."
+                                ))
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
                 }
-                Err(e) => {
-                    self.error = Some(format!(
-                        "{e}. Check URL, credentials and camera availability."
-                    ))
-                }
-                Ok(None) => {}
             }
-            window.request_animation_frame();
+        });
+        Self {
+            crop: Crop::default(),
+            motion: feed.motion,
+            detected: false,
+            hardware: session.as_ref().is_some_and(|s| s.ptz),
+            name,
+            session,
+            _playback: playback,
+            frame: None,
+            error: None,
         }
-        let alert = self.feed.detected() && self.error.is_none();
+    }
+
+    pub(super) fn render(&self, cx: &mut Context<Viewer>, message: &str, busy: bool) -> Div {
+        let enabled = *self.motion.borrow();
+        let alert = enabled && self.detected && self.error.is_none();
         let motion = Button::new("motion")
-            .label(if self.motion {
+            .label(if enabled {
                 "Motion detection on"
             } else {
                 "Motion detection off"
             })
             .on_click(cx.listener(|s, _, _, cx| {
                 let p = s.player.as_mut().unwrap();
-                p.motion = !p.motion;
-                p.feed.motion(p.motion);
+                p.motion.send_modify(|v| *v = !*v);
+                p.detected = false;
                 cx.notify();
             }));
         let header = row()
@@ -157,7 +174,7 @@ impl Player {
                         s.job(
                             cx,
                             move || session.step(x as f32 * 0.5, y as f32 * 0.5, z as f32 * 0.5),
-                            |_, ()| {},
+                            |_, (), _| {},
                         );
                     } else {
                         player.crop.step(x, y, z);

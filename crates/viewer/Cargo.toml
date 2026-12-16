@@ -11,6 +11,7 @@ gpui-component.workspace = true
 image.workspace = true
 gpui_platform.workspace = true
 onvif.workspace = true
+tokio.workspace = true
 video.workspace = true
 
 [dev-dependencies]

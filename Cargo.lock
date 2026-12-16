@@ -4277,6 +4277,7 @@ dependencies = [
  "onvif",
  "pretty_assertions",
  "rstest",
+ "tokio",
  "video",
 ]
 
@@ -6518,6 +6519,7 @@ dependencies = [
  "ffmpeg-next",
  "pretty_assertions",
  "rstest",
+ "tokio",
  "url",
 ]
 
