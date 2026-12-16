@@ -100,19 +100,28 @@ impl Viewer {
 
     fn add_form(&self, fields: &[Entity<InputState>; 4], cx: &mut Context<Self>) -> Div {
         let mut form = panel(cx).w_full().max_w(px(560.)).gap_4().child(
-            row().justify_between().child(IconName::Network).child(
-                Button::new("discover")
-                    .label(tr("Discover on LAN"))
-                    .disabled(self.busy)
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.job(cx, onvif::discover, |s, list, _| {
-                            if list.is_empty() {
-                                s.message = tr("No cameras found. Enter device URL manually.")
-                            }
-                            s.found = list;
-                        })
-                    })),
-            ),
+            row()
+                .justify_between()
+                .child(
+                    row()
+                        .gap_2()
+                        .child(IconName::Network)
+                        .child(tr("Local network")),
+                )
+                .child(
+                    Button::new("discover")
+                        .icon(IconName::Search)
+                        .label(tr("Discover on LAN"))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.job(cx, onvif::discover, |s, list, _| {
+                                if list.is_empty() {
+                                    s.message = tr("No cameras found. Enter device URL manually.")
+                                }
+                                s.found = list;
+                            })
+                        })),
+                ),
         );
         for (i, url) in self.found.iter().cloned().enumerate() {
             form = form.child(
@@ -188,7 +197,19 @@ impl Viewer {
                     .mt_8()
                     .py_12()
                     .items_center()
-                    .child(div().text_xl().child(tr("No cameras yet")))
+                    .child(
+                        div()
+                            .bg(cx.theme().background)
+                            .p_4()
+                            .rounded_full()
+                            .child(IconName::Network),
+                    )
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tr("No cameras yet")),
+                    )
                     .child(tr(
                         "Add a camera to discover devices or enter a stream URL.",
                     )),
@@ -199,21 +220,51 @@ impl Viewer {
             for (j, camera) in cameras.iter().enumerate() {
                 let i = r * cols + j;
                 let confirm = self.removing == Some(i);
+                let (protocol, address) = camera_address(&camera.url);
                 let mut card = panel(cx)
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_lg().truncate().child(camera.name.clone()))
                     .child(
-                        div()
-                            .text_sm()
+                        row()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_lg()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(camera.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .bg(cx.theme().background)
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .child(protocol),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .gap_2()
                             .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(camera.url.split('?').next().unwrap_or_default().to_owned()),
+                            .child(IconName::Globe)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .child(address.to_owned()),
+                            ),
                     );
-                let mut actions = row().justify_end();
+                let mut actions = row().mt_2().flex_wrap().justify_between();
                 if !confirm {
                     actions = actions.child(
                         Button::new(("watch", i))
+                            .icon(IconName::Play)
                             .primary()
                             .label(tr("Open feed"))
                             .disabled(self.busy)
@@ -246,6 +297,8 @@ impl Viewer {
                 card = card.child(
                     actions.child(
                         Button::new(("remove", i))
+                            .when(confirm, |b| b.danger())
+                            .when(!confirm, |b| b.ghost())
                             .label(tr(if confirm { "Confirm removal" } else { "Remove" }))
                             .disabled(self.busy)
                             .on_click(cx.listener(move |s, _, _, cx| {
@@ -338,6 +391,8 @@ impl Viewer {
                 row()
                     .child(
                         Button::new("settings")
+                            .ghost()
+                            .icon(IconName::Settings)
                             .label(tr("Settings"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|s, _, _, cx| {
@@ -350,7 +405,8 @@ impl Viewer {
                     .child(
                         Button::new("add")
                             .primary()
-                            .label(format!("+  {}", tr("Add camera")))
+                            .icon(IconName::Plus)
+                            .label(tr("Add camera"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|s, _, w, cx| {
                                 s.removing = None;
@@ -426,6 +482,16 @@ fn main() {
         });
 }
 
+// Keep stream paths, tokens and credentials out of the camera grid.
+fn camera_address(url: &str) -> (&'static str, &str) {
+    let (scheme, rest) = url.split_once("://").unwrap_or_default();
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    (
+        if scheme == "rtsp" { "RTSP" } else { "ONVIF" },
+        authority.rsplit('@').next().unwrap_or_default(),
+    )
+}
+
 fn columns(width: f32) -> usize {
     ((width - 36.) / 340.).floor().max(1.) as usize
 }
@@ -433,6 +499,21 @@ fn columns(width: f32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{columns, language};
+
+    #[rstest::rstest]
+    #[case(
+        "rtsp://user:pass@cam.local:554/secret?token=private",
+        "RTSP",
+        "cam.local:554"
+    )]
+    #[case("https://[::1]:8043/onvif/device_service", "ONVIF", "[::1]:8043")]
+    fn grid_shows_only_camera_endpoint(
+        #[case] url: &str,
+        #[case] kind: &str,
+        #[case] endpoint: &str,
+    ) {
+        pretty_assertions::assert_eq!(super::camera_address(url), (kind, endpoint));
+    }
 
     #[rstest::rstest]
     fn wayland_window_owns_its_titlebar() {

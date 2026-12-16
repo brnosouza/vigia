@@ -136,30 +136,20 @@ impl Player {
                 p.detected = false;
                 cx.notify();
             }));
-        let header = row()
-            .flex_wrap()
-            .justify_between()
-            .when(alert, |r| {
-                r.child(
-                    div()
-                        .text_color(cx.theme().danger)
-                        .child(tr("Motion detected")),
-                )
-            })
-            .child(
-                Button::new("back")
-                    .ghost()
-                    .icon(IconName::ArrowLeft)
-                    .label(tr("Cameras"))
-                    .tooltip(tr("Back to cameras"))
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        if let Some(old) = s.player.take().and_then(|p| p.frame) {
-                            let _ = w.drop_image(old);
-                        }
-                        s.message.clear();
-                        cx.notify();
-                    })),
-            );
+        let header = row().flex_wrap().justify_between().child(
+            Button::new("back")
+                .ghost()
+                .icon(IconName::ArrowLeft)
+                .label(tr("Cameras"))
+                .tooltip(tr("Back to cameras"))
+                .on_click(cx.listener(|s, _, w, cx| {
+                    if let Some(old) = s.player.take().and_then(|p| p.frame) {
+                        let _ = w.drop_image(old);
+                    }
+                    s.message.clear();
+                    cx.notify();
+                })),
+        );
         let header = header
             .child(
                 div()
@@ -172,6 +162,7 @@ impl Player {
             )
             .child(motion);
         let mut screen = div()
+            .relative()
             .on_scroll(cx.listener(|s, event: &ScrollEvent, _, cx| {
                 if s.busy {
                     return;
@@ -189,7 +180,8 @@ impl Player {
             .justify_center()
             .bg(rgb(0x06090d))
             .text_color(rgb(0xe6edf3))
-            .when(alert, |d| d.border_2().border_color(rgb(0xffb581)))
+            .border_2()
+            .border_color(rgb(if alert { 0xffb581 } else { 0x06090d }))
             .rounded_lg()
             .overflow_hidden();
         if let Some(e) = &self.error {
@@ -202,6 +194,24 @@ impl Player {
             );
         } else {
             screen = screen.child(tr("Waiting for video…"));
+        }
+        if alert {
+            screen = screen.child(
+                row()
+                    .absolute()
+                    .top_3()
+                    .left_3()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .rounded_full()
+                    .bg(rgb(0xffb581))
+                    .text_color(rgb(0x241509))
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(IconName::Bell)
+                    .child(tr("Motion detected")),
+            );
         }
         let ready = !busy && self.frame.is_some() && self.error.is_none();
         let action = |label: &'static str, icon: IconName, x, y, z| {
