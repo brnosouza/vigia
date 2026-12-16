@@ -5,6 +5,7 @@ use std::sync::Arc;
 pub(super) struct Player {
     crop: Crop,
     hardware: bool,
+    motion: bool,
     name: String,
     session: Option<Arc<onvif::Session>>,
     feed: video::Feed,
@@ -28,6 +29,7 @@ impl Player {
         let feed = video::start(uri, &camera.user, &password)?;
         Ok(Self {
             crop: Crop::default(),
+            motion: false,
             hardware: session.as_ref().is_some_and(|s| s.ptz),
             name: camera.name,
             session,
@@ -63,9 +65,26 @@ impl Player {
             }
             window.request_animation_frame();
         }
+        let alert = self.feed.detected() && self.error.is_none();
+        let motion = Button::new("motion")
+            .label(if self.motion {
+                "Motion detection on"
+            } else {
+                "Motion detection off"
+            })
+            .on_click(cx.listener(|s, _, _, cx| {
+                let p = s.player.as_mut().unwrap();
+                p.motion = !p.motion;
+                p.feed.motion(p.motion);
+                cx.notify();
+            }));
         let header = row()
             .justify_between()
-            .child(div().text_xl().child(self.name.clone()))
+            .child(div().flex_1().truncate().text_xl().child(self.name.clone()))
+            .when(alert, |r| {
+                r.child(div().text_color(rgb(0xffb581)).child("Motion detected"))
+            })
+            .child(motion)
             .child(
                 Button::new("back")
                     .label("Back to cameras")
@@ -84,6 +103,7 @@ impl Player {
             .items_center()
             .justify_center()
             .bg(rgb(0x06090d))
+            .when(alert, |d| d.border_2().border_color(rgb(0xffb581)))
             .rounded_lg()
             .overflow_hidden();
         if let Some(e) = &self.error {

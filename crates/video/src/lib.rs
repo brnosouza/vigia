@@ -190,8 +190,12 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn detects_significant_sampled_change() {
-        assert!(has_motion(&[0; 100], &[255; 100]));
-        assert!(!has_motion(&[0; 100], &[0; 100]));
+    #[case(24, 100, false)]
+    #[case(25, 1, false)]
+    #[case(25, 2, true)]
+    fn motion_threshold(#[case] delta: u8, #[case] count: usize, #[case] detected: bool) {
+        let mut samples = [0; 200];
+        samples[..count].fill(delta);
+        assert_eq!(has_motion(&[0; 200], &samples), detected);
     }
 }
