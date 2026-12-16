@@ -12,3 +12,7 @@ image.workspace = true
 libc.workspace = true
 onvif.workspace = true
 video.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true
+pretty_assertions.workspace = true

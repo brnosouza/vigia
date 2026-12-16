@@ -11,3 +11,7 @@ reqwest.workspace = true
 roxmltree.workspace = true
 sha1.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true
+pretty_assertions.workspace = true

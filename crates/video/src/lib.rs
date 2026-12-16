@@ -172,15 +172,16 @@ fn has_motion(old: &[u8], new: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pretty_assertions::assert_eq;
 
-    #[test]
+    #[rstest::rstest]
     fn accepts_only_rtsp_urls_and_keeps_credentials_out_of_arguments() {
         assert!(start("http://camera/live", "u", "p").is_err());
         let url = Url::parse("rtsp://camera/live").unwrap();
         assert_eq!(url.host_str(), Some("camera"));
     }
 
-    #[test]
+    #[rstest::rstest]
     fn detects_significant_sampled_change() {
         assert!(has_motion(&[0; 100], &[255; 100]));
         assert!(!has_motion(&[0; 100], &[0; 100]));

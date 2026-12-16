@@ -75,9 +75,6 @@ impl Camera {
     pub fn remove(&self) -> Result<()> {
         let mut cameras = load()?;
         let before = cameras.len();
-        if !cameras.iter().any(|c| c.id == self.id) {
-            bail!("camera no longer exists")
-        }
         cameras.retain(|c| c.id != self.id);
         if before == cameras.len() {
             bail!("camera no longer exists")
@@ -130,13 +127,13 @@ fn secret(action: &str, id: &str, password: Option<&str>) -> Result<()> {
 
 fn normalize_url(raw: &str) -> Result<String> {
     let mut url = url::Url::parse(raw.trim()).context("camera URL is invalid")?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        bail!("camera URL must use http or https and include a host")
+    if !matches!(url.scheme(), "http" | "https" | "rtsp") || url.host_str().is_none() {
+        bail!("camera URL must use http, https or rtsp and include a host")
     }
     if !url.username().is_empty() || url.password().is_some() {
         bail!("camera URL must not contain credentials")
     }
-    if url.path().is_empty() || url.path() == "/" {
+    if url.scheme() != "rtsp" && (url.path().is_empty() || url.path() == "/") {
         url.set_path("/onvif/device_service");
     }
     Ok(url.into())
@@ -149,7 +146,10 @@ fn save(cameras: &[Camera]) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(cameras).context("cannot encode camera catalog")?;
     let tmp = dir.join(format!(".cameras-{}.tmp", Uuid::new_v4()));
     let result = (|| -> Result<()> {
-        let mut file = fs::OpenOptions::new()
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options
             .write(true)
             .create_new(true)
             .open(&tmp)
@@ -169,7 +169,8 @@ fn save(cameras: &[Camera]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
+    use pretty_assertions::assert_eq;
+    #[rstest::rstest]
     fn validates_urls_and_normalizes_device_service() {
         assert_eq!(
             normalize_url("http://192.168.1.5/").unwrap(),
@@ -179,6 +180,7 @@ mod tests {
             normalize_url("https://cam.local/onvif/device_service").unwrap(),
             "https://cam.local/onvif/device_service"
         );
+        assert_eq!(normalize_url("rtsp://cam/live").unwrap(), "rtsp://cam/live");
         assert!(normalize_url("ftp://cam/").is_err());
         assert!(normalize_url("http://user:pass@cam/").is_err());
     }
