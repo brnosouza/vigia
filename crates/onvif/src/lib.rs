@@ -19,8 +19,7 @@ const DISCOVERY_ADDR: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(239, 255, 2
 pub fn discover() -> Result<Vec<String>> {
     let socket = UdpSocket::bind("0.0.0.0:0").context("bind ONVIF discovery socket")?;
     socket.set_read_timeout(Some(Duration::from_millis(250)))?;
-    let probe = format!(r#"<?xml version="1.0" encoding="UTF-8"?>
-<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>urn:uuid:{}</w:MessageID><w:To>urn: ಪ್ರವ:ws-discovery</w:To><w:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>"#, Uuid::new_v4()).replace("urn: ಪ್ರವ:ws-discovery", "urn:schemas-xmlsoap-org:ws:2005:04:discovery");
+    let probe = discovery_probe(Uuid::new_v4());
     socket.send_to(probe.as_bytes(), DISCOVERY_ADDR)?;
     let until = Instant::now() + Duration::from_secs(3);
     let mut buf = [0u8; 65535];
@@ -47,12 +46,20 @@ pub fn discover() -> Result<Vec<String>> {
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                break;
+                continue;
             }
             Err(e) => return Err(e.into()),
         }
     }
     Ok(out)
+}
+
+fn discovery_probe(id: Uuid) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>urn:uuid:{}</w:MessageID><w:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To><w:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>"#,
+        id
+    )
 }
 
 pub struct Session {
@@ -68,8 +75,11 @@ pub struct Session {
 /// Authenticate with ONVIF, fetch RTSP URI, and discover whether PTZ service exists.
 pub fn connect(url: &str, user: &str, password: &str) -> Result<Session> {
     let url = safe_http_url(url)?;
-    let client = Client::builder().timeout(Duration::from_secs(8)).build()?;
-    let device = call(
+    let client = Client::builder()
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let device_xml = call(
         &client,
         &url,
         DEVICE_NS,
@@ -80,39 +90,37 @@ pub fn connect(url: &str, user: &str, password: &str) -> Result<Session> {
             "<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>",
         ),
     )?;
+    let device = Document::parse(&device_xml).context("invalid ONVIF capabilities XML")?;
     let media = service_xaddr(&device, "Media").unwrap_or_else(|| url.clone());
     let media = same_host_url(&media, &url)?;
     let ptz_endpoint = service_xaddr(&device, "PTZ")
         .map(|endpoint| same_host_url(&endpoint, &url))
         .transpose()?;
-    let caps = call(
+    let caps_xml = call(
         &client,
         &media,
         MEDIA_NS,
         "GetProfiles",
         &wsse(user, password, "<trt:GetProfiles/>"),
     )?;
-    let (profile, token) = caps
+    let caps = Document::parse(&caps_xml).context("invalid ONVIF profiles XML")?;
+    let profile = caps
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "Profiles")
-        .map(|n| {
-            (
-                n.attribute("token").unwrap_or("Profile_1").to_string(),
-                n.attribute("token").unwrap_or("Profile_1").to_string(),
-            )
-        })
+        .map(|n| n.attribute("token").unwrap_or("Profile_1").to_string())
         .ok_or_else(|| anyhow!("camera returned no media profile"))?;
     let body = format!(
         "<trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trt:StreamSetup><trt:ProfileToken>{}</trt:ProfileToken></trt:GetStreamUri>",
-        xml_escape(&token)
+        xml_escape(&profile)
     );
-    let stream = call(
+    let stream_xml = call(
         &client,
         &media,
         MEDIA_NS,
         "GetStreamUri",
         &wsse(user, password, &body),
     )?;
+    let stream = Document::parse(&stream_xml).context("invalid ONVIF stream URI XML")?;
     let uri = stream
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "Uri")
@@ -141,7 +149,7 @@ impl Session {
         let y = y.clamp(-1.0, 1.0);
         let z = z.clamp(-1.0, 1.0);
         let body = format!(
-            "<tptz:ContinuousMove><tptz:ProfileToken>{}</tptz:ProfileToken><tptz:Velocity><tt:PanTilt x=\"{x}\" y=\"{y}\"/><tt:Zoom x=\"{z}\"/></tptz:Velocity></tptz:ContinuousMove>",
+            "<tptz:ContinuousMove><tptz:ProfileToken>{}</tptz:ProfileToken><tptz:Velocity><tt:PanTilt x=\"{x}\" y=\"{y}\"/><tt:Zoom x=\"{z}\"/></tptz:Velocity><tptz:Timeout>PT0.25S</tptz:Timeout></tptz:ContinuousMove>",
             xml_escape(&self.profile)
         );
         call(
@@ -167,21 +175,8 @@ impl Session {
     }
 }
 
-fn call(
-    client: &Client,
-    endpoint: &str,
-    ns: &str,
-    action: &str,
-    inner: &str,
-) -> Result<Document<'static>> {
+fn call(client: &Client, endpoint: &str, ns: &str, action: &str, inner: &str) -> Result<String> {
     let endpoint = safe_http_url(endpoint)?;
-    let prefix = if ns == DEVICE_NS {
-        "tds"
-    } else if ns == MEDIA_NS {
-        "trt"
-    } else {
-        "tptz"
-    };
     let envelope = format!(
         r#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="{DEVICE_NS}" xmlns:trt="{MEDIA_NS}" xmlns:tptz="{PTZ_NS}" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">{inner}</s:Envelope>"#
     );
@@ -200,9 +195,11 @@ fn call(
             response.status().as_u16()
         );
     }
-    let text = response.text().context("read ONVIF response")?;
-    let doc =
-        Document::parse(Box::leak(text.into_boxed_str())).context("invalid ONVIF response XML")?;
+    parse_response(response.text().context("read ONVIF response")?, action)
+}
+
+fn parse_response(text: String, action: &str) -> Result<String> {
+    let doc = Document::parse(&text).context("invalid ONVIF response XML")?;
     if let Some(fault) = doc
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "Fault")
@@ -217,11 +214,13 @@ fn call(
             reason.chars().take(180).collect::<String>()
         );
     }
-    let _ = prefix;
-    Ok(doc)
+    Ok(text)
 }
 
 fn wsse(user: &str, password: &str, body: &str) -> String {
+    if user.is_empty() {
+        return format!("<s:Header/><s:Body>{body}</s:Body>");
+    }
     let nonce = Uuid::new_v4().as_bytes().to_vec();
     let created = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let mut hash = Sha1::new();
@@ -290,20 +289,74 @@ fn xml_escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pretty_assertions::assert_eq;
+    use rstest::rstest;
+
     #[test]
-    fn rejects_cross_host_stream_and_credentials() {
-        assert!(validate_stream_url("rtsp://evil.test/live", "http://camera.test/onvif").is_err());
-        assert!(safe_http_url("http://user:pass@camera.test/onvif").is_err());
-        assert!(
-            validate_stream_url(
-                "rtsp://user:pass@camera.test/live",
-                "http://camera.test/onvif"
-            )
-            .is_err()
+    fn discovery_probe_has_valid_message_id_and_to() {
+        let id = Uuid::new_v4();
+        let probe = discovery_probe(id);
+        let xml = Document::parse(&probe).unwrap();
+        assert_eq!(
+            xml.descendants()
+                .find(|n| n.has_tag_name("To"))
+                .unwrap()
+                .text(),
+            Some("urn:schemas-xmlsoap-org:ws:2005:04:discovery")
+        );
+        assert_eq!(
+            xml.descendants()
+                .find(|n| n.has_tag_name("MessageID"))
+                .unwrap()
+                .text(),
+            Some(format!("urn:uuid:{id}").as_str())
         );
     }
+
+    #[rstest]
+    #[case("rtsp://evil.test/live", "http://camera.test/onvif")]
+    #[case("rtsp://user:pass@camera.test/live", "http://camera.test/onvif")]
+    fn rejects_unsafe_stream_urls(#[case] uri: &str, #[case] device: &str) {
+        assert!(validate_stream_url(uri, device).is_err());
+    }
+
+    #[rstest]
+    #[case("http://user:pass@camera.test/onvif")]
+    #[case("ftp://camera.test/onvif")]
+    fn rejects_unsafe_service_urls(#[case] url: &str) {
+        assert!(safe_http_url(url).is_err());
+    }
+
     #[test]
     fn escapes_xml_credentials() {
         assert_eq!(xml_escape("a&<b"), "a&amp;&lt;b");
+    }
+
+    #[test]
+    fn anonymous_request_omits_wsse() {
+        let xml = wsse("", "", "<trt:GetProfiles/>");
+        assert!(xml.contains("<s:Header/>") && !xml.contains("UsernameToken"));
+    }
+
+    #[test]
+    fn parses_mock_soap_response() {
+        let response = "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\"><s:Body><trt:GetProfilesResponse xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\"/></s:Body></s:Envelope>".to_string();
+        let response = parse_response(response, "GetProfiles").unwrap();
+        let xml = Document::parse(&response).unwrap();
+        assert!(
+            xml.descendants()
+                .any(|node| node.has_tag_name("GetProfilesResponse"))
+        );
+    }
+
+    #[test]
+    fn reports_mock_soap_fault() {
+        let response = "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\"><s:Body><s:Fault><s:Reason><s:Text>not authorized</s:Text></s:Reason></s:Fault></s:Body></s:Envelope>".to_string();
+        assert!(
+            parse_response(response, "GetProfiles")
+                .unwrap_err()
+                .to_string()
+                .contains("not authorized")
+        );
     }
 }
