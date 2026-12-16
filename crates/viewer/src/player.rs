@@ -16,7 +16,7 @@ pub(super) struct Player {
 
 type Connection = (String, Option<Arc<onvif::Session>>, video::Feed);
 impl Player {
-    pub(super) fn open(camera: Camera) -> anyhow::Result<Connection> {
+    pub(super) fn open(camera: Camera, settings: Settings) -> anyhow::Result<Connection> {
         let password = camera.password()?;
         let session = if camera.url.starts_with("rtsp://") {
             None
@@ -28,7 +28,13 @@ impl Player {
             )?))
         };
         let uri = session.as_ref().map_or(&camera.url, |s| &s.uri);
-        let feed = video::start(uri, &camera.user, &password)?;
+        let threshold = match settings.sensitivity {
+            catalog::Sensitivity::Low => 48,
+            catalog::Sensitivity::Medium => 24,
+            catalog::Sensitivity::High => 12,
+        };
+        let feed = video::start(uri, &camera.user, &password, threshold)?;
+        feed.motion.send_replace(settings.motion);
         Ok((camera.name, session, feed))
     }
 
@@ -102,7 +108,11 @@ impl Player {
             .justify_between()
             .child(div().flex_1().truncate().text_xl().child(self.name.clone()))
             .when(alert, |r| {
-                r.child(div().text_color(rgb(0xffb581)).child(tr("Motion detected")))
+                r.child(
+                    div()
+                        .text_color(cx.theme().danger)
+                        .child(tr("Motion detected")),
+                )
             })
             .child(motion)
             .child(
@@ -123,6 +133,7 @@ impl Player {
             .items_center()
             .justify_center()
             .bg(rgb(0x06090d))
+            .text_color(rgb(0xe6edf3))
             .when(alert, |d| d.border_2().border_color(rgb(0xffb581)))
             .rounded_lg()
             .overflow_hidden();
@@ -193,12 +204,16 @@ impl Player {
         }
         column()
             .size_full()
-            .bg(rgb(0x101418))
-            .text_color(rgb(0xe6edf3))
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
             .p_5()
             .child(header)
             .child(screen)
-            .child(div().text_color(rgb(0xffbd86)).child(message.to_owned()))
+            .child(
+                div()
+                    .text_color(cx.theme().danger)
+                    .child(message.to_owned()),
+            )
             .child(controls)
     }
 }

@@ -44,7 +44,7 @@ fn stream_url(uri: &str, user: &str, password: &str) -> Result<Url> {
     Ok(url)
 }
 
-pub fn start(uri: &str, user: &str, password: &str) -> Result<Feed> {
+pub fn start(uri: &str, user: &str, password: &str, threshold: u8) -> Result<Feed> {
     let url = stream_url(uri, user, password)?;
     ffmpeg::init()?;
     // Native logs can contain authenticated stream URLs.
@@ -53,7 +53,7 @@ pub fn start(uri: &str, user: &str, password: &str) -> Result<Feed> {
     thread::Builder::new()
         .name("rtsp-decoder".into())
         .spawn(move || {
-            if let Err(error) = decode(&url, &tx, enabled) {
+            if let Err(error) = decode(&url, &tx, enabled, threshold) {
                 let _ = tx.blocking_send(Err(error));
             }
         })?;
@@ -64,6 +64,7 @@ fn decode(
     url: &Url,
     frames: &mpsc::Sender<Result<Frame>>,
     enabled: watch::Receiver<bool>,
+    threshold: u8,
 ) -> Result<()> {
     let mut options = ffmpeg::Dictionary::new();
     options.set("rtsp_transport", "tcp");
@@ -115,7 +116,7 @@ fn decode(
             let data = convert(&frame, &mut scaler)?;
             if *enabled.borrow() {
                 let sample = sample_luma(&data);
-                if !previous.is_empty() && has_motion(&previous, &sample) {
+                if !previous.is_empty() && has_motion(&previous, &sample, threshold) {
                     motion_until = now + Duration::from_millis(750);
                 }
                 previous = sample;
@@ -171,11 +172,11 @@ fn sample_luma(frame: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-fn has_motion(old: &[u8], new: &[u8]) -> bool {
+fn has_motion(old: &[u8], new: &[u8], threshold: u8) -> bool {
     let changed = old
         .iter()
         .zip(new)
-        .filter(|(a, b)| a.abs_diff(**b) > 24)
+        .filter(|(a, b)| a.abs_diff(**b) > threshold)
         .count();
     changed * 100 >= old.len()
 }
@@ -224,9 +225,17 @@ mod tests {
 
     #[rstest::rstest]
     fn stream_url_encodes_credentials_and_rejects_other_protocols() {
-        assert!(start("http://camera/live", "u", "p").is_err());
+        assert!(start("http://camera/live", "u", "p", 24).is_err());
         let input = stream_url("rtsp://camera/live", "a@b", "p'ass").unwrap();
         assert_eq!(input.as_str(), "rtsp://a%40b:p'ass@camera/live");
+    }
+
+    #[rstest::rstest]
+    #[case(12, true)]
+    #[case(24, false)]
+    #[case(48, false)]
+    fn sensitivity_controls_luminance_threshold(#[case] threshold: u8, #[case] detected: bool) {
+        assert_eq!(has_motion(&[0; 100], &[18; 100], threshold), detected);
     }
 
     #[rstest::rstest]
@@ -236,6 +245,6 @@ mod tests {
     fn motion_threshold(#[case] delta: u8, #[case] count: usize, #[case] detected: bool) {
         let mut samples = [0; 200];
         samples[..count].fill(delta);
-        assert_eq!(has_motion(&[0; 200], &samples), detected);
+        assert_eq!(has_motion(&[0; 200], &samples, 24), detected);
     }
 }

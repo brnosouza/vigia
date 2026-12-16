@@ -38,3 +38,7 @@ The viewer follows `LC_ALL`, then `LC_MESSAGES`, then `LANG`. Portuguese locales
 ## Desktop installation
 
 Install `just` and `desktop-file-utils`, then run `just install` as your desktop user. It builds the release binary, installs it in `~/.local/bin`, and adds ONVIF Viewer to the desktop app menu. The launcher and SVG icon use `$XDG_DATA_HOME` (default `~/.local/share`). Run the same command again to update.
+
+## Settings
+
+Open **Settings** from the camera grid to choose language, light or dark theme, motion detection on opening a feed, and motion sensitivity. **Save settings** writes `~/.config/onvif-viewer/settings.json`. **Restore defaults** resets the form until you save. The in-feed motion toggle affects only the current session.

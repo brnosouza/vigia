@@ -1,7 +1,7 @@
-use catalog::Camera;
+use catalog::{Camera, Settings};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    Disableable, Root, Theme, ThemeMode,
+    ActiveTheme, Disableable, Root, Theme, ThemeMode,
     button::*,
     input::{Input, InputState},
 };
@@ -20,7 +20,10 @@ fn language(locale: &str) -> &'static str {
 }
 
 mod player;
+mod settings;
 struct Viewer {
+    settings: Settings,
+    draft: Option<Settings>,
     player: Option<player::Player>,
     cameras: Vec<Camera>,
     form: Option<[Entity<InputState>; 4]>,
@@ -36,28 +39,33 @@ fn row() -> Div {
 fn column() -> Div {
     div().flex().flex_col().gap_3()
 }
-fn panel() -> Div {
+fn panel(cx: &App) -> Div {
     column()
-        .bg(rgb(0x1a2027))
+        .bg(cx.theme().secondary)
         .border_1()
-        .border_color(rgb(0x303943))
+        .border_color(cx.theme().border)
         .rounded_lg()
         .p_4()
 }
 
 impl Viewer {
-    fn new() -> Self {
+    fn new(cx: &mut App) -> Self {
+        let prefs = Settings::load();
+        let settings = prefs.as_ref().copied().unwrap_or_default();
+        settings::apply(settings, cx);
         let (cameras, message) = match catalog::load() {
             Ok(list) => (list, String::new()),
             Err(e) => (vec![], tr(&e.to_string())),
         };
         Self {
+            settings,
+            draft: None,
             cameras,
             player: None,
             form: None,
             found: vec![],
             busy: false,
-            message,
+            message: prefs.err().map(|e| tr(&e.to_string())).unwrap_or(message),
             removing: None,
         }
     }
@@ -87,7 +95,7 @@ impl Viewer {
     }
 
     fn add_form(&self, fields: &[Entity<InputState>; 4], cx: &mut Context<Self>) -> Div {
-        let mut form = panel().w_full().max_w(px(560.)).gap_4().child(
+        let mut form = panel(cx).w_full().max_w(px(560.)).gap_4().child(
             row()
                 .justify_between()
                 .child(div().text_xl().child(tr("Add camera")))
@@ -175,7 +183,7 @@ impl Viewer {
         let mut grid = column().w_full();
         if self.cameras.is_empty() {
             grid = grid.child(
-                panel()
+                panel(cx)
                     .mt_8()
                     .py_12()
                     .items_center()
@@ -190,14 +198,14 @@ impl Viewer {
             for (j, camera) in cameras.iter().enumerate() {
                 let i = r * cols + j;
                 let confirm = self.removing == Some(i);
-                let mut card = panel()
+                let mut card = panel(cx)
                     .flex_1()
                     .min_w_0()
                     .child(div().text_lg().truncate().child(camera.name.clone()))
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(0xa2b0be))
+                            .text_color(cx.theme().muted_foreground)
                             .truncate()
                             .child(camera.url.split('?').next().unwrap_or_default().to_owned()),
                     );
@@ -210,10 +218,11 @@ impl Viewer {
                             .disabled(self.busy)
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 let camera = s.cameras[i].clone();
+                                let settings = s.settings;
                                 s.removing = None;
                                 s.job(
                                     cx,
-                                    move || player::Player::open(camera),
+                                    move || player::Player::open(camera, settings),
                                     |s, connection, cx| {
                                         s.player = Some(player::Player::start(connection, cx))
                                     },
@@ -280,34 +289,51 @@ impl Render for Viewer {
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(0x66dbc4))
+                        .text_color(cx.theme().primary)
                         .child("ONVIF   /   VIEWER"),
                 )
-                .child(
-                    div()
-                        .text_2xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{}   {}", tr("Cameras"), self.cameras.len())),
-                ),
+                .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(
+                    if self.draft.is_some() {
+                        tr("Settings")
+                    } else {
+                        format!("{}   {}", tr("Cameras"), self.cameras.len())
+                    },
+                )),
         );
-        if self.form.is_none() {
+        if self.form.is_none() && self.draft.is_none() {
             header = header.child(
-                Button::new("add")
-                    .primary()
-                    .label(format!("+  {}", tr("Add camera")))
-                    .disabled(self.busy)
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.removing = None;
-                        s.message.clear();
-                        s.found.clear();
-                        let fields = ["Front door", "http://192.168.1.20", "Optional"]
-                            .map(|hint| cx.new(|cx| InputState::new(w, cx).placeholder(tr(hint))));
-                        let [name, url, user] = fields;
-                        let password = cx.new(|cx| InputState::new(w, cx).masked(true));
-                        name.update(cx, |f, cx| f.focus(w, cx));
-                        s.form = Some([name, url, user, password]);
-                        cx.notify();
-                    })),
+                row()
+                    .child(
+                        Button::new("settings")
+                            .label(tr("Settings"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.removing = None;
+                                s.message.clear();
+                                s.draft = Some(s.settings);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("add")
+                            .primary()
+                            .label(format!("+  {}", tr("Add camera")))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                s.removing = None;
+                                s.message.clear();
+                                s.found.clear();
+                                let fields =
+                                    ["Front door", "http://192.168.1.20", "Optional"].map(|hint| {
+                                        cx.new(|cx| InputState::new(w, cx).placeholder(tr(hint)))
+                                    });
+                                let [name, url, user] = fields;
+                                let password = cx.new(|cx| InputState::new(w, cx).masked(true));
+                                name.update(cx, |f, cx| f.focus(w, cx));
+                                s.form = Some([name, url, user, password]);
+                                cx.notify();
+                            })),
+                    ),
             );
         }
         let mut root = column()
@@ -315,8 +341,8 @@ impl Render for Viewer {
             .size_full()
             .overflow_y_scroll()
             .items_center()
-            .bg(rgb(0x101418))
-            .text_color(rgb(0xe6edf3))
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
             .p_6()
             .gap_6()
             .child(header);
@@ -324,9 +350,15 @@ impl Render for Viewer {
             root = root.child(tr("Working…"))
         }
         if !self.message.is_empty() {
-            root = root.child(div().text_color(rgb(0xffb581)).child(self.message.clone()))
+            root = root.child(
+                div()
+                    .text_color(cx.theme().danger)
+                    .child(self.message.clone()),
+            )
         }
-        if let Some(fields) = &self.form {
+        if let Some(draft) = self.draft {
+            root.child(self.settings_menu(draft, cx)).into_any_element()
+        } else if let Some(fields) = &self.form {
             root.child(self.add_form(fields, cx)).into_any_element()
         } else {
             root.child(self.grid(window, cx)).into_any_element()
@@ -334,15 +366,9 @@ impl Render for Viewer {
     }
 }
 fn main() {
-    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .into_iter()
-        .filter_map(|key| std::env::var(key).ok())
-        .find(|v| !v.is_empty())
-        .unwrap_or_default();
-    gpui_component::set_locale(language(&locale));
     gpui_platform::application().run(|cx| {
         gpui_component::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
+        let viewer = Viewer::new(cx);
         cx.open_window(
             WindowOptions {
                 app_id: Some(env!("CARGO_PKG_NAME").into()),
@@ -353,8 +379,8 @@ fn main() {
                 window_min_size: Some(size(px(600.), px(480.))),
                 ..Default::default()
             },
-            |window, cx| {
-                let view = cx.new(|_| Viewer::new());
+            move |window, cx| {
+                let view = cx.new(|_| viewer);
                 cx.new(|cx| Root::new(view, window, cx))
             },
         )
