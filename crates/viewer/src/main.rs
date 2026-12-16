@@ -1,7 +1,7 @@
 use catalog::{Camera, Settings};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Disableable, Root, Theme, ThemeMode,
+    ActiveTheme, Disableable, IconName, Root, Theme, ThemeMode,
     button::*,
     input::{Input, InputState},
 };
@@ -22,6 +22,7 @@ fn language(locale: &str) -> &'static str {
 mod player;
 mod settings;
 struct Viewer {
+    feed_focus: FocusHandle,
     settings: Settings,
     draft: Option<Settings>,
     player: Option<player::Player>,
@@ -58,6 +59,7 @@ impl Viewer {
             Err(e) => (vec![], tr(&e.to_string())),
         };
         Self {
+            feed_focus: cx.focus_handle(),
             settings,
             draft: None,
             cameras,
@@ -216,7 +218,8 @@ impl Viewer {
                             .primary()
                             .label(tr("Open feed"))
                             .disabled(self.busy)
-                            .on_click(cx.listener(move |s, _, _, cx| {
+                            .on_click(cx.listener(move |s, _, window, cx| {
+                                window.focus(&s.feed_focus, cx);
                                 let camera = s.cameras[i].clone();
                                 let settings = s.settings;
                                 s.removing = None;
@@ -280,7 +283,7 @@ impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(player) = &mut self.player {
             return player
-                .render(cx, &self.message, self.busy)
+                .render(cx, &self.feed_focus, &self.message, self.busy)
                 .into_any_element();
         }
         let mut header = row().w_full().justify_between().child(
@@ -366,27 +369,29 @@ impl Render for Viewer {
     }
 }
 fn main() {
-    gpui_platform::application().run(|cx| {
-        gpui_component::init(cx);
-        let viewer = Viewer::new(cx);
-        cx.open_window(
-            WindowOptions {
-                app_id: Some(env!("CARGO_PKG_NAME").into()),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("ONVIF Viewer".into()),
+    gpui_platform::application()
+        .with_assets(gpui_kit_assets::Assets)
+        .run(|cx| {
+            gpui_component::init(cx);
+            let viewer = Viewer::new(cx);
+            cx.open_window(
+                WindowOptions {
+                    app_id: Some(env!("CARGO_PKG_NAME").into()),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("ONVIF Viewer".into()),
+                        ..Default::default()
+                    }),
+                    window_min_size: Some(size(px(600.), px(480.))),
                     ..Default::default()
-                }),
-                window_min_size: Some(size(px(600.), px(480.))),
-                ..Default::default()
-            },
-            move |window, cx| {
-                let view = cx.new(|_| viewer);
-                cx.new(|cx| Root::new(view, window, cx))
-            },
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+                },
+                move |window, cx| {
+                    let view = cx.new(|_| viewer);
+                    cx.new(|cx| Root::new(view, window, cx))
+                },
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
 }
 
 fn columns(width: f32) -> usize {

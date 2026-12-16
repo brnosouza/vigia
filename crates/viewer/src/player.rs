@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 pub(super) struct Player {
     crop: Crop,
+    scroll: f32,
     hardware: bool,
     motion: tokio::sync::watch::Sender<bool>,
     detected: bool,
@@ -77,6 +78,7 @@ impl Player {
         });
         Self {
             crop: Crop::default(),
+            scroll: 0.,
             motion: feed.motion,
             detected: false,
             hardware: session.as_ref().is_some_and(|s| s.ptz),
@@ -88,10 +90,41 @@ impl Player {
         }
     }
 
-    pub(super) fn render(&self, cx: &mut Context<Viewer>, message: &str, busy: bool) -> Div {
+    fn step(viewer: &mut Viewer, cx: &mut Context<Viewer>, x: i32, y: i32, z: i32) {
+        if viewer.busy {
+            return;
+        }
+        let Some(p) = viewer.player.as_mut() else {
+            return;
+        };
+        if p.error.is_some() || p.frame.is_none() {
+            return;
+        }
+        if p.hardware {
+            let session = p.session.clone().unwrap();
+            viewer.job(
+                cx,
+                move || session.step(x as f32 * 0.5, y as f32 * 0.5, z as f32 * 0.5),
+                |_, (), _| {},
+            );
+        } else {
+            p.crop.step(x, y, z);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn render(
+        &self,
+        cx: &mut Context<Viewer>,
+        focus: &FocusHandle,
+        message: &str,
+        busy: bool,
+    ) -> Div {
         let enabled = *self.motion.borrow();
         let alert = enabled && self.detected && self.error.is_none();
         let motion = Button::new("motion")
+            .icon(IconName::Bell)
+            .when(enabled, |b| b.primary())
             .label(if enabled {
                 tr("Motion detection on")
             } else {
@@ -106,7 +139,6 @@ impl Player {
         let header = row()
             .flex_wrap()
             .justify_between()
-            .child(div().flex_1().truncate().text_xl().child(self.name.clone()))
             .when(alert, |r| {
                 r.child(
                     div()
@@ -114,10 +146,12 @@ impl Player {
                         .child(tr("Motion detected")),
                 )
             })
-            .child(motion)
             .child(
                 Button::new("back")
-                    .label(tr("Back to cameras"))
+                    .ghost()
+                    .icon(IconName::ArrowLeft)
+                    .label(tr("Cameras"))
+                    .tooltip(tr("Back to cameras"))
                     .on_click(cx.listener(|s, _, w, cx| {
                         if let Some(old) = s.player.take().and_then(|p| p.frame) {
                             let _ = w.drop_image(old);
@@ -126,7 +160,28 @@ impl Player {
                         cx.notify();
                     })),
             );
+        let header = header
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.name.clone()),
+            )
+            .child(motion);
         let mut screen = div()
+            .on_scroll(cx.listener(|s, event: &ScrollEvent, _, cx| {
+                if s.busy {
+                    return;
+                }
+                let Some(p) = s.player.as_mut() else { return };
+                let zoom = wheel_step(&mut p.scroll, event.delta);
+                if zoom != 0 {
+                    Self::step(s, cx, 0, 0, zoom)
+                }
+            }))
             .flex()
             .flex_1()
             .min_h_0()
@@ -148,74 +203,136 @@ impl Player {
         } else {
             screen = screen.child(tr("Waiting for video…"));
         }
-        let mut controls = row().flex_wrap().justify_center().gap_2();
-        if self.session.as_ref().is_some_and(|s| s.ptz) {
-            controls = controls.child(
-                Button::new("mode")
-                    .label(if self.hardware {
-                        tr("Camera PTZ")
-                    } else {
-                        tr("Digital")
-                    })
-                    .disabled(busy)
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        let p = s.player.as_mut().unwrap();
-                        p.hardware = !p.hardware;
-                        p.crop = Crop::default();
-                        cx.notify();
-                    })),
-            );
-        }
-        if !self.hardware {
-            controls = controls.child(format!("{} {}×", tr("Digital"), self.crop.scale()));
-        }
-        for (label, x, y, z) in [
-            ("Left", -1, 0, 0),
-            ("Right", 1, 0, 0),
-            ("Up", 0, 1, 0),
-            ("Down", 0, -1, 0),
-            ("Zoom −", 0, 0, -1),
-            ("Zoom +", 0, 0, 1),
-        ] {
-            let disabled = busy
+        let ready = !busy && self.frame.is_some() && self.error.is_none();
+        let action = |label: &'static str, icon: IconName, x, y, z| {
+            let disabled = !ready
                 || (!self.hardware
-                    && (self.crop.level == 0 && z <= 0 || self.crop.level == 3 && z > 0));
-            controls = controls.child(
-                Button::new(label)
-                    .label(tr(label))
-                    .disabled(disabled)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        let player = s.player.as_mut().unwrap();
-                        if player.hardware {
-                            let session = player.session.clone().unwrap();
-                            s.job(
-                                cx,
-                                move || {
-                                    session.step(x as f32 * 0.5, y as f32 * 0.5, z as f32 * 0.5)
-                                },
-                                |_, (), _| {},
-                            );
-                        } else {
-                            player.crop.step(x, y, z);
+                    && ((self.crop.level == 0 && z <= 0) || (self.crop.level == 3 && z > 0)));
+            Button::new(label)
+                .icon(icon)
+                .accessibility_label(tr(label))
+                .tooltip(tr(label))
+                .disabled(disabled)
+                .on_click(cx.listener(move |s, _, _, cx| Self::step(s, cx, x, y, z)))
+        };
+        let pad = row()
+            .gap_1()
+            .child(action("Left", IconName::ArrowLeft, -1, 0, 0))
+            .child(
+                column()
+                    .gap_1()
+                    .child(action("Up", IconName::ArrowUp, 0, 1, 0))
+                    .child(action("Down", IconName::ArrowDown, 0, -1, 0)),
+            )
+            .child(action("Right", IconName::ArrowRight, 1, 0, 0));
+        let zoom = row()
+            .gap_2()
+            .child(action("Zoom −", IconName::Minus, 0, 0, -1))
+            .child(div().w_12().text_center().child(if self.hardware {
+                "Zoom".into()
+            } else {
+                format!("{}×", self.crop.scale())
+            }))
+            .child(action("Zoom +", IconName::Plus, 0, 0, 1));
+        let mut mode = column().items_center().gap_1();
+        if self.session.as_ref().is_some_and(|s| s.ptz) {
+            let mut modes = row().gap_1();
+            for (hardware, label) in [(true, "Camera PTZ"), (false, "Digital")] {
+                modes = modes.child(
+                    Button::new(label)
+                        .label(tr(label))
+                        .when(self.hardware == hardware, |b| b.primary())
+                        .disabled(busy)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            let p = s.player.as_mut().unwrap();
+                            p.hardware = hardware;
+                            p.crop = Crop::default();
+                            p.scroll = 0.;
+                            s.message.clear();
                             cx.notify();
-                        }
-                    })),
-            );
+                        })),
+                );
+            }
+            mode = mode.child(modes);
+        } else {
+            mode = mode.child(tr("Digital zoom"));
         }
+        let hint = if !self.hardware && self.crop.level == 0 {
+            "Zoom in to pan"
+        } else {
+            "Arrow keys to pan"
+        };
+        let controls = row()
+            .justify_between()
+            .bg(cx.theme().secondary)
+            .rounded_lg()
+            .px_4()
+            .py_2()
+            .child(pad)
+            .child(
+                mode.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr(hint)),
+                ),
+            )
+            .child(
+                column().items_center().gap_1().child(zoom).child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr("Scroll to zoom")),
+                ),
+            );
         column()
+            .track_focus(focus)
+            .on_key_down(cx.listener(|s, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.modifiers.modified() || event.is_held {
+                    return;
+                }
+                let (x, y) = match event.keystroke.key.as_str() {
+                    "left" => (-1, 0),
+                    "right" => (1, 0),
+                    "up" => (0, 1),
+                    "down" => (0, -1),
+                    _ => return,
+                };
+                Self::step(s, cx, x, y, 0);
+            }))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .p_5()
+            .p_4()
             .child(header)
             .child(screen)
-            .child(
-                div()
-                    .text_color(cx.theme().danger)
-                    .child(message.to_owned()),
-            )
+            .when(!message.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_color(cx.theme().danger)
+                        .child(message.to_owned()),
+                )
+            })
             .child(controls)
     }
+}
+
+// One step per wheel notch. Accumulate smaller trackpad deltas.
+fn wheel_step(total: &mut f32, delta: ScrollDelta) -> i32 {
+    let dy = match delta {
+        ScrollDelta::Lines(p) => p.y,
+        ScrollDelta::Pixels(p) => f32::from(p.y) / 48.,
+    };
+    if *total * dy < 0. {
+        *total = 0.;
+    }
+    *total += dy;
+    if total.abs() < 1. {
+        return 0;
+    }
+    let direction = total.signum() as i32;
+    *total = 0.;
+    direction
 }
 
 #[derive(Default)]
@@ -253,7 +370,25 @@ impl Crop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Crop, RgbaImage};
+    use super::{Crop, RgbaImage, wheel_step};
+    use gpui::{ScrollDelta, point, px};
+    #[rstest::rstest]
+    #[case(1., 1)]
+    #[case(-4.,-1)]
+    #[case(0., 0)]
+    fn wheel_limits_zoom_to_one_step(#[case] lines: f32, #[case] expected: i32) {
+        pretty_assertions::assert_eq!(
+            wheel_step(&mut 0., ScrollDelta::Lines(point(0., lines))),
+            expected
+        );
+    }
+    #[rstest::rstest]
+    fn touchpad_accumulates_in_one_direction() {
+        let mut total = 0.;
+        let steps = [36., -24., -24.]
+            .map(|y| wheel_step(&mut total, ScrollDelta::Pixels(point(px(0.), px(y)))));
+        pretty_assertions::assert_eq!(steps, [0, 0, -1]);
+    }
     #[rstest::rstest]
     #[case(1,(480,270))]
     #[case(8,(240,135))]

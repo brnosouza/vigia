@@ -18,6 +18,7 @@ ffmpeg-next = { version = "9.1", default-features = false, features = ["format",
 gpui = { version = "0.3", default-features = false }
 gpui_platform = { version = "0.3", default-features = false, features = ["wayland"] }
 gpui-component = "1"
+gpui-kit-assets = "1"
 image = "0.25"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 rust-i18n = "4"
