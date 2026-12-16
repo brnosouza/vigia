@@ -231,7 +231,8 @@ impl Viewer {
                                 s.job(
                                     cx,
                                     move || camera.remove(),
-                                    move |s, ()| {
+                                    move |s, warning| {
+                                        s.message = warning.unwrap_or_default();
                                         s.cameras.remove(i);
                                         s.removing = None;
                                     },

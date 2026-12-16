@@ -72,7 +72,7 @@ impl Camera {
         String::from_utf8(output.stdout).context("stored password is invalid")
     }
 
-    pub fn remove(&self) -> Result<()> {
+    pub fn remove(&self) -> Result<Option<String>> {
         let mut cameras = load()?;
         let before = cameras.len();
         cameras.retain(|c| c.id != self.id);
@@ -80,10 +80,13 @@ impl Camera {
             bail!("camera no longer exists")
         }
         save(&cameras)?;
-        if !self.user.is_empty() {
-            secret("clear", &self.id, None)?;
+        if !self.user.is_empty() && secret("clear", &self.id, None).is_err() {
+            return Ok(Some(format!(
+                "Camera removed. Keyring entry {} could not be cleared.",
+                self.id
+            )));
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -184,4 +187,19 @@ mod tests {
         assert!(normalize_url("ftp://cam/").is_err());
         assert!(normalize_url("http://user:pass@cam/").is_err());
     }
+}
+
+#[cfg(test)]
+#[rstest::rstest]
+fn catalog_contains_only_camera_metadata() {
+    let camera = Camera {
+        id: "1".into(),
+        name: "Door".into(),
+        url: "rtsp://cam/live".into(),
+        user: "admin".into(),
+    };
+    pretty_assertions::assert_eq!(
+        serde_json::to_value(&camera).unwrap(),
+        serde_json::json!({"id":"1","name":"Door","url":"rtsp://cam/live","user":"admin"})
+    );
 }
