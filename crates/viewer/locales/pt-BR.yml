@@ -105,3 +105,4 @@ _version: 1
 "Leave the password blank to keep it. Clear both fields to remove credentials.": "Deixe a senha em branco para mantê-la. Limpe usuário e senha para remover as credenciais."
 "Camera changed. Reopen Vigia and try again.": "O cadastro mudou. Reabra o Vigia e tente novamente."
 "Camera saved. Could not clear old credentials.": "Câmera salva. Não foi possível remover as credenciais antigas."
+"Quit Vigia": "Sair do Vigia"

@@ -526,18 +526,34 @@ fn window_options() -> WindowOptions {
             title: Some(APP_NAME.into()),
             ..TitleBar::title_bar_options()
         }),
+        #[cfg(target_os = "linux")]
         window_decorations: Some(WindowDecorations::Client),
         window_min_size: Some(size(px(600.), px(480.))),
         ..TitleBar::window_options()
     }
 }
 
+#[cfg(target_os = "macos")]
+actions!(vigia, [Quit]);
+
 fn main() {
     gpui_platform::application()
+        .with_quit_mode(QuitMode::LastWindowClosed)
         .with_assets(gpui_kit_assets::Assets)
         .run(|cx| {
             gpui_component::init(cx);
             let viewer = Viewer::new(cx);
+            #[cfg(target_os = "macos")]
+            {
+                cx.on_action(|_: &Quit, cx| cx.quit());
+                cx.bind_keys([
+                    KeyBinding::new("cmd-q", Quit, None),
+                    KeyBinding::new("cmd-w", Quit, None),
+                ]);
+                cx.set_menus([
+                    Menu::new(APP_NAME).items([MenuItem::action(tr("Quit Vigia"), Quit)])
+                ]);
+            }
             cx.open_window(window_options(), move |window, cx| {
                 let view = cx.new(|_| viewer);
                 cx.new(|cx| Root::new(view, window, cx))
@@ -580,6 +596,7 @@ mod tests {
         pretty_assertions::assert_eq!(super::camera_address(url), (kind, endpoint));
     }
 
+    #[cfg(target_os = "linux")]
     #[rstest::rstest]
     fn wayland_window_owns_its_titlebar() {
         let options = super::window_options();

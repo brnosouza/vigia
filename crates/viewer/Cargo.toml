@@ -10,11 +10,17 @@ gpui.workspace = true
 gpui-component.workspace = true
 gpui-kit-assets.workspace = true
 image.workspace = true
-gpui_platform.workspace = true
 onvif.workspace = true
 rust-i18n.workspace = true
 tokio.workspace = true
 video.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, features = ["wayland"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+sys-locale.workspace = true
+gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 
 [dev-dependencies]
 rstest = "0.26"

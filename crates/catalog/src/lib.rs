@@ -1,11 +1,10 @@
 use anyhow::{Context, Result, bail};
+#[cfg(target_os = "macos")]
+use security_framework::passwords;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    io::Write,
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+#[cfg(target_os = "linux")]
+use std::process::{Command, Stdio};
+use std::{fs, io::Write, path::PathBuf};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,31 +44,34 @@ pub struct Settings {
 
 impl Settings {
     pub fn load() -> Result<Self> {
-        match fs::read(catalog_path()?.with_file_name("settings.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes).context("Cannot load settings"),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e).context("Cannot load settings"),
-        }
+        read_config("settings.json").context("Cannot load settings")
     }
 
     pub fn save(&self) -> Result<()> {
-        write_json(catalog_path()?.with_file_name("settings.json"), self)
-            .context("Cannot save settings")
+        write_json(config_path("settings.json")?, self).context("Cannot save settings")
     }
 }
 
-fn catalog_path() -> Result<PathBuf> {
-    let home = std::env::var_os("HOME").context("HOME is unset")?;
-    Ok(PathBuf::from(home).join(".config/onvif-viewer/cameras.json"))
+fn config_path(file: &str) -> Result<PathBuf> {
+    let base = dirs::config_dir().context("Configuration directory unavailable")?;
+    let folder = if cfg!(target_os = "macos") {
+        "Vigia"
+    } else {
+        "onvif-viewer"
+    };
+    Ok(base.join(folder).join(file))
+}
+
+fn read_config<T: serde::de::DeserializeOwned + Default>(file: &str) -> Result<T> {
+    match fs::read(config_path(file)?) {
+        Ok(data) => Ok(serde_json::from_slice(&data)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 pub fn load() -> Result<Vec<Camera>> {
-    let path = catalog_path()?;
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).context("camera catalog is invalid"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e).context("cannot read camera catalog"),
-    }
+    read_config("cameras.json").context("cannot read camera catalog")
 }
 
 pub fn save_camera(
@@ -102,11 +104,11 @@ pub fn save_camera(
     }
     // Stage replacements separately so a failed file write leaves the old password usable.
     if !password.is_empty() {
-        secret("store", camera.key(), Some(password))?;
+        secret(camera.key(), Some(password))?;
     }
     if let Err(e) = save(&cameras) {
         if !password.is_empty() {
-            let _ = secret("clear", camera.key(), None);
+            let _ = secret(camera.key(), None);
         }
         return Err(e);
     }
@@ -114,7 +116,7 @@ pub fn save_camera(
     if let Some(old) = existing
         && !old.user.is_empty()
         && (camera.user.is_empty() || old.key() != camera.key())
-        && secret("clear", old.key(), None).is_err()
+        && secret(old.key(), None).is_err()
     {
         warning = Some("Camera saved. Could not clear old credentials.");
     }
@@ -148,14 +150,7 @@ impl Camera {
         if self.user.is_empty() {
             return Ok(String::new());
         }
-        let output = Command::new("secret-tool")
-            .args(["lookup", "app", "onvif-viewer", "camera", self.key()])
-            .output()
-            .context("secret service unavailable")?;
-        if !output.status.success() {
-            bail!("camera password unavailable")
-        }
-        String::from_utf8(output.stdout).context("stored password is invalid")
+        String::from_utf8(lookup(self.key())?).context("stored password is invalid")
     }
 
     pub fn remove(&self) -> Result<Option<String>> {
@@ -166,7 +161,7 @@ impl Camera {
             bail!("camera no longer exists")
         }
         save(&cameras)?;
-        if !self.user.is_empty() && secret("clear", self.key(), None).is_err() {
+        if !self.user.is_empty() && secret(self.key(), None).is_err() {
             return Ok(Some(format!(
                 "Camera removed. Keyring entry {} could not be cleared.",
                 self.key()
@@ -176,8 +171,38 @@ impl Camera {
     }
 }
 
-fn secret(action: &str, id: &str, password: Option<&str>) -> Result<()> {
-    let mut child = if action == "store" {
+#[cfg(target_os = "macos")]
+const SERVICE: &str = "org.vigia.viewer";
+
+#[cfg(target_os = "macos")]
+fn lookup(id: &str) -> Result<Vec<u8>> {
+    passwords::get_generic_password(SERVICE, id).context("camera password unavailable")
+}
+
+#[cfg(target_os = "macos")]
+fn secret(id: &str, password: Option<&str>) -> Result<()> {
+    match password {
+        Some(value) => passwords::set_generic_password(SERVICE, id, value.as_bytes()),
+        None => passwords::delete_generic_password(SERVICE, id),
+    }
+    .context("secret service failed")
+}
+
+#[cfg(target_os = "linux")]
+fn lookup(id: &str) -> Result<Vec<u8>> {
+    let output = Command::new("secret-tool")
+        .args(["lookup", "app", "onvif-viewer", "camera", id])
+        .output()
+        .context("secret service unavailable")?;
+    if !output.status.success() {
+        bail!("camera password unavailable")
+    }
+    Ok(output.stdout)
+}
+
+#[cfg(target_os = "linux")]
+fn secret(id: &str, password: Option<&str>) -> Result<()> {
+    let mut child = if password.is_some() {
         Command::new("secret-tool")
             .args([
                 "store",
@@ -229,7 +254,7 @@ fn normalize_url(raw: &str) -> Result<String> {
 }
 
 fn save(cameras: &[Camera]) -> Result<()> {
-    write_json(catalog_path()?, cameras)
+    write_json(config_path("cameras.json")?, cameras)
 }
 
 fn write_json(path: PathBuf, value: &(impl Serialize + ?Sized)) -> Result<()> {
@@ -263,9 +288,27 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
     #[rstest::rstest]
+    fn camera_and_settings_share_platform_directory() {
+        let path = config_path("cameras.json").unwrap();
+        assert_eq!(
+            path.with_file_name("settings.json"),
+            config_path("settings.json").unwrap()
+        );
+        #[cfg(target_os = "macos")]
+        assert!(path.ends_with("Library/Application Support/Vigia/cameras.json"));
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            path,
+            dirs::config_dir()
+                .unwrap()
+                .join("onvif-viewer/cameras.json")
+        );
+    }
+
+    #[rstest::rstest]
     #[case("operator", "", true)]
     #[case("operator", "new password", false)]
-    fn edit_legacy_camera(#[case] user: &str, #[case] password: &str, #[case] keep_key: bool) {
+    fn edit_camera(#[case] user: &str, #[case] password: &str, #[case] keep_key: bool) {
         let mut camera: Camera = serde_json::from_str(
             r#"{"id":"old","name":"Door","url":"rtsp://cam/live","user":"admin"}"#,
         )

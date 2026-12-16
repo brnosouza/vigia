@@ -753,8 +753,10 @@ name = "catalog"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dirs",
  "pretty_assertions",
  "rstest",
+ "security-framework",
  "serde",
  "serde_json",
  "url",
@@ -4331,6 +4333,7 @@ dependencies = [
  "pretty_assertions",
  "rstest",
  "rust-i18n",
+ "sys-locale",
  "tokio",
  "video",
 ]
