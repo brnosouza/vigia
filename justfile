@@ -1,15 +1,15 @@
-build:
-    cargo build --locked
+build mode="dynamic": (_cargo "build" mode)
 
-run:
-    cargo run --locked
+run mode="dynamic": (_cargo "run" mode)
 
-release:
-    cargo build --locked --release
+release mode="dynamic": (_cargo "build --release" mode)
+
+_cargo command mode:
+    cargo {{command}} --locked {{if mode == "static" { "--features static-ffmpeg" } else if mode == "dynamic" { "" } else { error("Expected static or dynamic") }}}
 
 # Install release binary and app launcher for the current user.
 [linux]
-install: release
+install mode="dynamic": (release mode)
     #!/bin/sh
     set -eu
     data="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -23,7 +23,7 @@ install: release
 
 # Install an ad-hoc signed application for the current Mac user.
 [macos]
-install: release
+install mode="dynamic": (release mode)
     #!/bin/sh
     set -eu
     app="$HOME/Applications/Vigia.app"

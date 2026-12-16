@@ -3,6 +3,9 @@ name = "vigia"
 version.workspace = true
 edition.workspace = true
 
+[features]
+static-ffmpeg = ["video/static-ffmpeg"]
+
 [dependencies]
 anyhow.workspace = true
 catalog.workspace = true

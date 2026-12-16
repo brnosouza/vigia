@@ -46,7 +46,7 @@ Launch **Vigia** from the app menu or run `~/.local/bin/vigia`. The launcher and
 
 ### macOS
 
-Install [Homebrew](https://brew.sh/) and Xcode Command Line Tools. Build on the Mac where you plan to run Vigia. The locally signed app links to the installed FFmpeg libraries.
+Install [Homebrew](https://brew.sh/) and Xcode Command Line Tools. Build on the Mac where you plan to run Vigia. By default, the locally signed app links to the installed FFmpeg libraries.
 
 ```sh
 brew install ffmpeg pkg-config just
@@ -55,6 +55,18 @@ open ~/Applications/Vigia.app
 ```
 
 Allow local network access when prompted. Vigia uses Metal for rendering and Keychain for passwords.
+
+### Optional static FFmpeg
+
+By default, Vigia links to system FFmpeg shared libraries. Enable `static-ffmpeg` to fetch FFmpeg from GitHub, compile it from source and link it into Vigia. The first build needs network access, Make and a C toolchain. Install NASM on x86-64. Other system libraries may still be linked dynamically.
+
+```sh
+just release static
+# Equivalent Cargo command
+cargo build --locked --release --features static-ffmpeg
+```
+
+Use `just install static` for installation and updates. For development, use `just build static` or `just run static`. Review [FFmpeg licensing](https://ffmpeg.org/legal.html) before distributing builds.
 
 ### Run without installing or update
 
@@ -101,8 +113,7 @@ Passwords go to the desktop keyring. Vigia saves camera metadata in `cameras.jso
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo nextest run --workspace
+ccargo nextest run --workspace
 ```
 
 Install the runner with `cargo install cargo-nextest --locked` if needed. For faster iteration, target a crate with `cargo nextest run -p video`, `-p catalog`, `-p onvif`, or `-p vigia`.

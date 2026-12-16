@@ -3,6 +3,9 @@ name = "video"
 version.workspace = true
 edition.workspace = true
 
+[features]
+static-ffmpeg = ["ffmpeg-next/build"]
+
 [dependencies]
 anyhow.workspace = true
 ffmpeg-next.workspace = true
