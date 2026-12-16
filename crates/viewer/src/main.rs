@@ -1,13 +1,296 @@
+use catalog::Camera;
 use gpui::{prelude::*, *};
-use gpui_component::{Root, Theme, ThemeMode};
+use gpui_component::{
+    Disableable, Root, Theme, ThemeMode,
+    button::*,
+    input::{Input, InputState},
+};
 
-struct Viewer;
-impl Render for Viewer {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().bg(rgb(0x101418)).p_6().child("Cameras")
+struct Viewer {
+    cameras: Vec<Camera>,
+    form: Option<[Entity<InputState>; 4]>,
+    found: Vec<String>,
+    busy: bool,
+    message: String,
+    removing: Option<usize>,
+}
+
+fn row() -> Div {
+    div().flex().items_center().gap_3()
+}
+fn column() -> Div {
+    div().flex().flex_col().gap_3()
+}
+fn panel() -> Div {
+    column()
+        .bg(rgb(0x1a2027))
+        .border_1()
+        .border_color(rgb(0x303943))
+        .rounded_lg()
+        .p_4()
+}
+
+impl Viewer {
+    fn new() -> Self {
+        let (cameras, message) = match catalog::load() {
+            Ok(list) => (list, String::new()),
+            Err(e) => (vec![], e.to_string()),
+        };
+        Self {
+            cameras,
+            form: None,
+            found: vec![],
+            busy: false,
+            message,
+            removing: None,
+        }
+    }
+
+    fn job<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+        done: impl FnOnce(&mut Self, T) + 'static,
+    ) {
+        self.busy = true;
+        self.message.clear();
+        cx.notify();
+        let result = cx.background_executor().spawn(async move { work() });
+        cx.spawn(async move |this, cx| {
+            let result = result.await;
+            let _ = this.update(cx, |s, cx| {
+                s.busy = false;
+                match result {
+                    Ok(value) => done(s, value),
+                    Err(e) => s.message = e.to_string(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn add_form(&self, fields: &[Entity<InputState>; 4], cx: &mut Context<Self>) -> Div {
+        let mut form = panel().w_full().max_w(px(560.)).gap_4().child(
+            row()
+                .justify_between()
+                .child(div().text_xl().child("Add camera"))
+                .child(
+                    Button::new("discover")
+                        .label("Discover on LAN")
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.job(cx, onvif::discover, |s, list| {
+                                if list.is_empty() {
+                                    s.message =
+                                        "No cameras found. Enter device URL manually.".into()
+                                }
+                                s.found = list;
+                            })
+                        })),
+                ),
+        );
+        for (i, url) in self.found.iter().cloned().enumerate() {
+            form = form.child(
+                Button::new(("device", i))
+                    .label(url.clone())
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        if let Some(fields) = &s.form {
+                            fields[1].update(cx, |f, cx| f.set_value(url.clone(), w, cx));
+                        }
+                        s.found.clear();
+                        cx.notify();
+                    })),
+            );
+        }
+        for (field, label) in fields.iter().zip([
+            "Camera name",
+            "ONVIF device URL or RTSP stream",
+            "Username",
+            "Password",
+        ]) {
+            form = form.child(
+                column()
+                    .gap_1()
+                    .child(label)
+                    .child(Input::new(field).disabled(self.busy)),
+            );
+        }
+        form.child(
+            row()
+                .justify_end()
+                .child(
+                    Button::new("cancel")
+                        .label("Cancel")
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.form = None;
+                            s.message.clear();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("save")
+                        .primary()
+                        .label("Save camera")
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            let [name, url, user, password] = s
+                                .form
+                                .as_ref()
+                                .unwrap()
+                                .each_ref()
+                                .map(|f| f.read(cx).value());
+                            s.job(
+                                cx,
+                                move || catalog::add(&name, &url, &user, &password),
+                                |s, camera| {
+                                    s.cameras.push(camera);
+                                    s.form = None;
+                                },
+                            );
+                        })),
+                ),
+        )
+    }
+
+    fn grid(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let cols = columns(window.viewport_size().width.into());
+        let mut grid = column().w_full();
+        if self.cameras.is_empty() {
+            grid = grid.child(
+                panel()
+                    .mt_8()
+                    .py_12()
+                    .items_center()
+                    .child(div().text_xl().child("No cameras yet"))
+                    .child("Add a camera to discover devices or enter a stream URL."),
+            );
+        }
+        for (r, cameras) in self.cameras.chunks(cols).enumerate() {
+            let mut line = row();
+            for (j, camera) in cameras.iter().enumerate() {
+                let i = r * cols + j;
+                let confirm = self.removing == Some(i);
+                let mut card = panel()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_lg().truncate().child(camera.name.clone()))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0xa2b0be))
+                            .truncate()
+                            .child(camera.url.split('?').next().unwrap_or_default().to_owned()),
+                    );
+                let mut actions = row().justify_end();
+                if confirm {
+                    actions = actions.child(
+                        Button::new(("keep", i))
+                            .label("Cancel")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.removing = None;
+                                cx.notify()
+                            })),
+                    );
+                }
+                card = card.child(
+                    actions.child(
+                        Button::new(("remove", i))
+                            .label(if confirm { "Confirm removal" } else { "Remove" })
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                if !confirm {
+                                    s.removing = Some(i);
+                                    cx.notify();
+                                    return;
+                                }
+                                let camera = s.cameras[i].clone();
+                                s.job(
+                                    cx,
+                                    move || camera.remove(),
+                                    move |s, ()| {
+                                        s.cameras.remove(i);
+                                        s.removing = None;
+                                    },
+                                );
+                            })),
+                    ),
+                );
+                line = line.child(card);
+            }
+            for _ in cameras.len()..cols {
+                line = line.child(div().flex_1())
+            }
+            grid = grid.child(line);
+        }
+        grid
     }
 }
 
+impl Render for Viewer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut header = row().w_full().justify_between().child(
+            column()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(0x66dbc4))
+                        .child("ONVIF   /   VIEWER"),
+                )
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("Cameras   {}", self.cameras.len())),
+                ),
+        );
+        if self.form.is_none() {
+            header = header.child(
+                Button::new("add")
+                    .primary()
+                    .label("+  Add camera")
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.removing = None;
+                        s.message.clear();
+                        s.found.clear();
+                        let fields = ["Front door", "http://192.168.1.20", "Optional"]
+                            .map(|hint| cx.new(|cx| InputState::new(w, cx).placeholder(hint)));
+                        let [name, url, user] = fields;
+                        let password = cx.new(|cx| InputState::new(w, cx).masked(true));
+                        name.update(cx, |f, cx| f.focus(w, cx));
+                        s.form = Some([name, url, user, password]);
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut root = column()
+            .id("viewer")
+            .size_full()
+            .overflow_y_scroll()
+            .items_center()
+            .bg(rgb(0x101418))
+            .text_color(rgb(0xe6edf3))
+            .p_6()
+            .gap_6()
+            .child(header);
+        if self.busy {
+            root = root.child("Working…")
+        }
+        if !self.message.is_empty() {
+            root = root.child(div().text_color(rgb(0xffb581)).child(self.message.clone()))
+        }
+        if let Some(fields) = &self.form {
+            root.child(self.add_form(fields, cx))
+        } else {
+            root.child(self.grid(window, cx))
+        }
+    }
+}
 fn main() -> anyhow::Result<()> {
     Application::new().run(|cx| {
         gpui_component::init(cx);
@@ -28,7 +311,7 @@ fn main() -> anyhow::Result<()> {
                 ..Default::default()
             },
             |window, cx| {
-                let view = cx.new(|_| Viewer);
+                let view = cx.new(|_| Viewer::new());
                 cx.new(|cx| Root::new(view, window, cx))
             },
         )
@@ -36,4 +319,20 @@ fn main() -> anyhow::Result<()> {
         cx.activate(true);
     });
     Ok(())
+}
+
+fn columns(width: f32) -> usize {
+    ((width - 36.) / 340.).floor().max(1.) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::columns;
+    #[rstest::rstest]
+    #[case(600., 1)]
+    #[case(800., 2)]
+    #[case(1200., 3)]
+    fn grid_fits_window(#[case] width: f32, #[case] count: usize) {
+        pretty_assertions::assert_eq!(columns(width), count);
+    }
 }
