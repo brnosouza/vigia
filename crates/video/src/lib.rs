@@ -160,7 +160,9 @@ pub fn start(uri: &str, user: &str, password: &str) -> Result<Feed> {
 fn sample_luma(frame: &[u8]) -> Vec<u8> {
     // Sample every 16th pixel. BGRA luminance approximation avoids full-frame motion cost.
     frame
-        .chunks_exact(4 * 16)
+        .as_chunks::<64>()
+        .0
+        .iter()
         .map(|px| ((px[2] as u16 * 77 + px[1] as u16 * 150 + px[0] as u16 * 29) >> 8) as u8)
         .collect()
 }

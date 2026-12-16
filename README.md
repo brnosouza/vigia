@@ -1,0 +1,25 @@
+# ONVIF Viewer
+
+Linux desktop viewer built with Rust and GPUI. Requires FFmpeg on PATH, a Wayland or X11 display, and a working Secret Service keyring with `secret-tool` for password-protected cameras.
+
+```sh
+cargo run
+```
+
+1. Select **Add camera**. Use **Discover on LAN** to find ONVIF devices via IPv4 multicast on UDP port 3702, or enter a device URL such as `http://192.168.1.20/onvif/device_service` or a direct `rtsp://` stream.
+2. Enter a name and credentials. Leave both credential fields empty for anonymous cameras. Verify the device address before entering credentials.
+3. Save and select **Open feed**. ONVIF uses WS-Security PasswordDigest and the first Media1 profile. Advertised services and streams must match the device host.
+4. Use **Camera PTZ** to switch to digital controls. For digital pan, zoom in first. Direct RTSP uses digital controls only.
+5. Enable motion detection to highlight changes while watching. Detection runs locally on the full frame. Camera movement and lighting changes can trigger alerts.
+
+Camera metadata, including URLs, lives in `~/.config/onvif-viewer/cameras.json`. Keep secrets out of URLs. Passwords go into the desktop keyring. **Remove** deletes the local entry after confirmation.
+
+## Checks
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo nextest run --workspace
+```
+
+Install the runner with `cargo install cargo-nextest --locked` if needed. For faster iteration, target a crate with `cargo nextest run -p video`, `-p catalog`, `-p onvif`, or `-p onvif-viewer`.

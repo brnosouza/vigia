@@ -195,7 +195,15 @@ fn call(client: &Client, endpoint: &str, ns: &str, action: &str, inner: &str) ->
             response.status().as_u16()
         );
     }
-    parse_response(response.text().context("read ONVIF response")?, action)
+    use std::io::Read;
+    let mut xml = String::new();
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    response
+        .take(LIMIT + 1)
+        .read_to_string(&mut xml)
+        .context("read ONVIF response")?;
+    anyhow::ensure!(xml.len() as u64 <= LIMIT, "ONVIF response exceeds 4 MiB");
+    parse_response(xml, action)
 }
 
 fn parse_response(text: String, action: &str) -> Result<String> {
@@ -235,7 +243,7 @@ fn wsse(user: &str, password: &str, body: &str) -> String {
     )
 }
 
-fn service_xaddr<'a>(doc: &'a Document<'_>, name: &str) -> Option<String> {
+fn service_xaddr(doc: &Document<'_>, name: &str) -> Option<String> {
     doc.descendants()
         .find(|n| n.is_element() && n.tag_name().name() == name)
         .and_then(|n| {
@@ -292,7 +300,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use rstest::rstest;
 
-    #[test]
+    #[rstest]
     fn discovery_probe_has_valid_message_id_and_to() {
         let id = Uuid::new_v4();
         let probe = discovery_probe(id);
@@ -327,18 +335,18 @@ mod tests {
         assert!(safe_http_url(url).is_err());
     }
 
-    #[test]
+    #[rstest]
     fn escapes_xml_credentials() {
         assert_eq!(xml_escape("a&<b"), "a&amp;&lt;b");
     }
 
-    #[test]
+    #[rstest]
     fn anonymous_request_omits_wsse() {
         let xml = wsse("", "", "<trt:GetProfiles/>");
         assert!(xml.contains("<s:Header/>") && !xml.contains("UsernameToken"));
     }
 
-    #[test]
+    #[rstest]
     fn parses_mock_soap_response() {
         let response = "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\"><s:Body><trt:GetProfilesResponse xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\"/></s:Body></s:Envelope>".to_string();
         let response = parse_response(response, "GetProfiles").unwrap();
@@ -349,7 +357,7 @@ mod tests {
         );
     }
 
-    #[test]
+    #[rstest]
     fn reports_mock_soap_fault() {
         let response = "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\"><s:Body><s:Fault><s:Reason><s:Text>not authorized</s:Text></s:Reason></s:Fault></s:Body></s:Envelope>".to_string();
         assert!(
