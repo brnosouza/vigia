@@ -1,7 +1,7 @@
 use catalog::{Camera, Settings};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Disableable, IconName, Root, Theme, ThemeMode,
+    ActiveTheme, Disableable, IconName, Root, Theme, ThemeMode, TitleBar,
     button::*,
     input::{Input, InputState},
 };
@@ -281,6 +281,31 @@ impl Viewer {
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = TitleBar::new().child(
+            row()
+                .gap_2()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(
+                    div()
+                        .size_4()
+                        .rounded_full()
+                        .border_4()
+                        .border_color(rgb(0x38bda9))
+                        .bg(rgb(0x122939)),
+                )
+                .child("ONVIF Viewer"),
+        );
+        column()
+            .size_full()
+            .gap_0()
+            .child(title)
+            .child(div().flex_1().min_h_0().child(self.content(window, cx)))
+    }
+}
+
+impl Viewer {
+    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(player) = &mut self.player {
             return player
                 .render(cx, &self.feed_focus, &self.message, self.busy)
@@ -368,27 +393,29 @@ impl Render for Viewer {
         }
     }
 }
+fn window_options() -> WindowOptions {
+    WindowOptions {
+        app_id: Some(env!("CARGO_PKG_NAME").into()),
+        titlebar: Some(TitlebarOptions {
+            title: Some("ONVIF Viewer".into()),
+            ..TitleBar::title_bar_options()
+        }),
+        window_decorations: Some(WindowDecorations::Client),
+        window_min_size: Some(size(px(600.), px(480.))),
+        ..TitleBar::window_options()
+    }
+}
+
 fn main() {
     gpui_platform::application()
         .with_assets(gpui_kit_assets::Assets)
         .run(|cx| {
             gpui_component::init(cx);
             let viewer = Viewer::new(cx);
-            cx.open_window(
-                WindowOptions {
-                    app_id: Some(env!("CARGO_PKG_NAME").into()),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("ONVIF Viewer".into()),
-                        ..Default::default()
-                    }),
-                    window_min_size: Some(size(px(600.), px(480.))),
-                    ..Default::default()
-                },
-                move |window, cx| {
-                    let view = cx.new(|_| viewer);
-                    cx.new(|cx| Root::new(view, window, cx))
-                },
-            )
+            cx.open_window(window_options(), move |window, cx| {
+                let view = cx.new(|_| viewer);
+                cx.new(|cx| Root::new(view, window, cx))
+            })
             .detach_and_log_err(cx);
             cx.activate(true);
         });
@@ -401,6 +428,20 @@ fn columns(width: f32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{columns, language};
+
+    #[rstest::rstest]
+    fn wayland_window_owns_its_titlebar() {
+        let options = super::window_options();
+        assert!(matches!(
+            options.window_decorations,
+            Some(gpui::WindowDecorations::Client)
+        ));
+        assert!(options.app_owns_titlebar_drag);
+        pretty_assertions::assert_eq!(
+            options.titlebar.unwrap().title.as_deref(),
+            Some("ONVIF Viewer")
+        );
+    }
 
     #[rstest::rstest]
     fn launcher_matches_wayland_app_id() {
