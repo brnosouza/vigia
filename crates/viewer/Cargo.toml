@@ -1,5 +1,5 @@
 [package]
-name = "onvif-viewer"
+name = "vigia"
 version.workspace = true
 edition.workspace = true
 
@@ -23,5 +23,6 @@ sys-locale.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 
 [dev-dependencies]
+roxmltree.workspace = true
 rstest = "0.26"
 pretty_assertions = "1"

@@ -612,8 +612,34 @@ mod tests {
     }
 
     #[rstest::rstest]
+    fn mac_bundle_matches_release_binary() {
+        let plist = include_str!("../../../assets/Info.plist");
+        let xml = roxmltree::Document::parse_with_options(
+            plist,
+            roxmltree::ParsingOptions {
+                allow_dtd: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for (key, value) in [
+            ("CFBundleExecutable", env!("CARGO_PKG_NAME")),
+            ("CFBundleName", super::APP_NAME),
+            ("CFBundleShortVersionString", env!("CARGO_PKG_VERSION")),
+        ] {
+            let value_node = xml
+                .descendants()
+                .find(|n| n.has_tag_name("key") && n.text() == Some(key))
+                .unwrap()
+                .next_sibling_element()
+                .unwrap();
+            pretty_assertions::assert_eq!(value_node.text(), Some(value));
+        }
+    }
+
+    #[rstest::rstest]
     fn launcher_matches_wayland_app_id() {
-        let desktop = include_str!("../../../assets/onvif-viewer.desktop");
+        let desktop = include_str!("../../../assets/vigia.desktop");
         let id = env!("CARGO_PKG_NAME");
         pretty_assertions::assert_eq!(
             desktop.lines().find_map(|line| line.strip_prefix("Name=")),

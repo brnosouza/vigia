@@ -35,3 +35,9 @@ uuid = { version = "1", features = ["v4"] }
 
 [profile.dev]
 debug = 0
+
+[profile.release]
+strip = true # Automatically strip symbols from the binary.
+lto = true
+codegen-units = 1
+panic = "abort"

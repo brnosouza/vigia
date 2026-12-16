@@ -57,7 +57,7 @@ fn config_path(file: &str) -> Result<PathBuf> {
     let folder = if cfg!(target_os = "macos") {
         "Vigia"
     } else {
-        "onvif-viewer"
+        "vigia"
     };
     Ok(base.join(folder).join(file))
 }
@@ -191,7 +191,7 @@ fn secret(id: &str, password: Option<&str>) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn lookup(id: &str) -> Result<Vec<u8>> {
     let output = Command::new("secret-tool")
-        .args(["lookup", "app", "onvif-viewer", "camera", id])
+        .args(["lookup", "app", "vigia", "camera", id])
         .output()
         .context("secret service unavailable")?;
     if !output.status.success() {
@@ -208,7 +208,7 @@ fn secret(id: &str, password: Option<&str>) -> Result<()> {
                 "store",
                 "--label=ONVIF camera password",
                 "app",
-                "onvif-viewer",
+                "vigia",
                 "camera",
                 id,
             ])
@@ -218,7 +218,7 @@ fn secret(id: &str, password: Option<&str>) -> Result<()> {
             .spawn()
     } else {
         Command::new("secret-tool")
-            .args(["clear", "app", "onvif-viewer", "camera", id])
+            .args(["clear", "app", "vigia", "camera", id])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -301,7 +301,7 @@ mod tests {
             path,
             dirs::config_dir()
                 .unwrap()
-                .join("onvif-viewer/cameras.json")
+                .join("vigia/cameras.json")
         );
     }
 

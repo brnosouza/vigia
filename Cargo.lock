@@ -4319,26 +4319,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "onvif-viewer"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "catalog",
- "gpui",
- "gpui-component",
- "gpui-kit-assets",
- "gpui_platform",
- "image",
- "onvif",
- "pretty_assertions",
- "rstest",
- "rust-i18n",
- "sys-locale",
- "tokio",
- "video",
-]
-
-[[package]]
 name = "oo7"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6719,6 +6699,27 @@ dependencies = [
  "rstest",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "vigia"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "catalog",
+ "gpui",
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui_platform",
+ "image",
+ "onvif",
+ "pretty_assertions",
+ "roxmltree",
+ "rstest",
+ "rust-i18n",
+ "sys-locale",
+ "tokio",
+ "video",
 ]
 
 [[package]]
