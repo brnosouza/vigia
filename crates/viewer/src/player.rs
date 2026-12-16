@@ -55,7 +55,9 @@ impl Player {
                             }
                             Err(e) => {
                                 player.error = Some(format!(
-                                    "{e}. Check URL, credentials and camera availability."
+                                    "{}. {}",
+                                    tr(&e.to_string()),
+                                    tr("Check URL, credentials and camera availability.")
                                 ))
                             }
                         }
@@ -85,9 +87,9 @@ impl Player {
         let alert = enabled && self.detected && self.error.is_none();
         let motion = Button::new("motion")
             .label(if enabled {
-                "Motion detection on"
+                tr("Motion detection on")
             } else {
-                "Motion detection off"
+                tr("Motion detection off")
             })
             .on_click(cx.listener(|s, _, _, cx| {
                 let p = s.player.as_mut().unwrap();
@@ -96,15 +98,16 @@ impl Player {
                 cx.notify();
             }));
         let header = row()
+            .flex_wrap()
             .justify_between()
             .child(div().flex_1().truncate().text_xl().child(self.name.clone()))
             .when(alert, |r| {
-                r.child(div().text_color(rgb(0xffb581)).child("Motion detected"))
+                r.child(div().text_color(rgb(0xffb581)).child(tr("Motion detected")))
             })
             .child(motion)
             .child(
                 Button::new("back")
-                    .label("Back to cameras")
+                    .label(tr("Back to cameras"))
                     .on_click(cx.listener(|s, _, w, cx| {
                         if let Some(old) = s.player.take().and_then(|p| p.frame) {
                             let _ = w.drop_image(old);
@@ -132,16 +135,16 @@ impl Player {
                     .object_fit(ObjectFit::Contain),
             );
         } else {
-            screen = screen.child("Waiting for video…");
+            screen = screen.child(tr("Waiting for video…"));
         }
         let mut controls = row().flex_wrap().justify_center().gap_2();
         if self.session.as_ref().is_some_and(|s| s.ptz) {
             controls = controls.child(
                 Button::new("mode")
                     .label(if self.hardware {
-                        "Camera PTZ"
+                        tr("Camera PTZ")
                     } else {
-                        "Digital"
+                        tr("Digital")
                     })
                     .disabled(busy)
                     .on_click(cx.listener(|s, _, _, cx| {
@@ -153,7 +156,7 @@ impl Player {
             );
         }
         if !self.hardware {
-            controls = controls.child(format!("Digital {}×", self.crop.scale()));
+            controls = controls.child(format!("{} {}×", tr("Digital"), self.crop.scale()));
         }
         for (label, x, y, z) in [
             ("Left", -1, 0, 0),
@@ -166,22 +169,27 @@ impl Player {
             let disabled = busy
                 || (!self.hardware
                     && (self.crop.level == 0 && z <= 0 || self.crop.level == 3 && z > 0));
-            controls = controls.child(Button::new(label).label(label).disabled(disabled).on_click(
-                cx.listener(move |s, _, _, cx| {
-                    let player = s.player.as_mut().unwrap();
-                    if player.hardware {
-                        let session = player.session.clone().unwrap();
-                        s.job(
-                            cx,
-                            move || session.step(x as f32 * 0.5, y as f32 * 0.5, z as f32 * 0.5),
-                            |_, (), _| {},
-                        );
-                    } else {
-                        player.crop.step(x, y, z);
-                        cx.notify();
-                    }
-                }),
-            ));
+            controls = controls.child(
+                Button::new(label)
+                    .label(tr(label))
+                    .disabled(disabled)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let player = s.player.as_mut().unwrap();
+                        if player.hardware {
+                            let session = player.session.clone().unwrap();
+                            s.job(
+                                cx,
+                                move || {
+                                    session.step(x as f32 * 0.5, y as f32 * 0.5, z as f32 * 0.5)
+                                },
+                                |_, (), _| {},
+                            );
+                        } else {
+                            player.crop.step(x, y, z);
+                            cx.notify();
+                        }
+                    })),
+            );
         }
         column()
             .size_full()

@@ -6,6 +6,19 @@ use gpui_component::{
     input::{Input, InputState},
 };
 
+rust_i18n::i18n!("locales", fallback = "en");
+
+fn tr(text: &str) -> String {
+    rust_i18n::t!(text).into_owned()
+}
+
+fn language(locale: &str) -> &'static str {
+    match locale.split(['_', '-', '.', '@']).next() {
+        Some("pt") => "pt-BR",
+        _ => "en",
+    }
+}
+
 mod player;
 struct Viewer {
     player: Option<player::Player>,
@@ -36,7 +49,7 @@ impl Viewer {
     fn new() -> Self {
         let (cameras, message) = match catalog::load() {
             Ok(list) => (list, String::new()),
-            Err(e) => (vec![], e.to_string()),
+            Err(e) => (vec![], tr(&e.to_string())),
         };
         Self {
             cameras,
@@ -65,7 +78,7 @@ impl Viewer {
                 s.busy = false;
                 match result {
                     Ok(value) => done(s, value, cx),
-                    Err(e) => s.message = e.to_string(),
+                    Err(e) => s.message = tr(&e.to_string()),
                 }
                 cx.notify();
             });
@@ -77,16 +90,15 @@ impl Viewer {
         let mut form = panel().w_full().max_w(px(560.)).gap_4().child(
             row()
                 .justify_between()
-                .child(div().text_xl().child("Add camera"))
+                .child(div().text_xl().child(tr("Add camera")))
                 .child(
                     Button::new("discover")
-                        .label("Discover on LAN")
+                        .label(tr("Discover on LAN"))
                         .disabled(self.busy)
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.job(cx, onvif::discover, |s, list, _| {
                                 if list.is_empty() {
-                                    s.message =
-                                        "No cameras found. Enter device URL manually.".into()
+                                    s.message = tr("No cameras found. Enter device URL manually.")
                                 }
                                 s.found = list;
                             })
@@ -116,7 +128,7 @@ impl Viewer {
             form = form.child(
                 column()
                     .gap_1()
-                    .child(label)
+                    .child(tr(label))
                     .child(Input::new(field).disabled(self.busy)),
             );
         }
@@ -125,7 +137,7 @@ impl Viewer {
                 .justify_end()
                 .child(
                     Button::new("cancel")
-                        .label("Cancel")
+                        .label(tr("Cancel"))
                         .disabled(self.busy)
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.form = None;
@@ -136,7 +148,7 @@ impl Viewer {
                 .child(
                     Button::new("save")
                         .primary()
-                        .label("Save camera")
+                        .label(tr("Save camera"))
                         .disabled(self.busy)
                         .on_click(cx.listener(|s, _, _, cx| {
                             let [name, url, user, password] = s
@@ -167,8 +179,10 @@ impl Viewer {
                     .mt_8()
                     .py_12()
                     .items_center()
-                    .child(div().text_xl().child("No cameras yet"))
-                    .child("Add a camera to discover devices or enter a stream URL."),
+                    .child(div().text_xl().child(tr("No cameras yet")))
+                    .child(tr(
+                        "Add a camera to discover devices or enter a stream URL.",
+                    )),
             );
         }
         for (r, cameras) in self.cameras.chunks(cols).enumerate() {
@@ -192,7 +206,7 @@ impl Viewer {
                     actions = actions.child(
                         Button::new(("watch", i))
                             .primary()
-                            .label("Open feed")
+                            .label(tr("Open feed"))
                             .disabled(self.busy)
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 let camera = s.cameras[i].clone();
@@ -210,7 +224,7 @@ impl Viewer {
                 if confirm {
                     actions = actions.child(
                         Button::new(("keep", i))
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.removing = None;
@@ -221,7 +235,7 @@ impl Viewer {
                 card = card.child(
                     actions.child(
                         Button::new(("remove", i))
-                            .label(if confirm { "Confirm removal" } else { "Remove" })
+                            .label(tr(if confirm { "Confirm removal" } else { "Remove" }))
                             .disabled(self.busy)
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 if !confirm {
@@ -273,21 +287,21 @@ impl Render for Viewer {
                     div()
                         .text_2xl()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("Cameras   {}", self.cameras.len())),
+                        .child(format!("{}   {}", tr("Cameras"), self.cameras.len())),
                 ),
         );
         if self.form.is_none() {
             header = header.child(
                 Button::new("add")
                     .primary()
-                    .label("+  Add camera")
+                    .label(format!("+  {}", tr("Add camera")))
                     .disabled(self.busy)
                     .on_click(cx.listener(|s, _, w, cx| {
                         s.removing = None;
                         s.message.clear();
                         s.found.clear();
                         let fields = ["Front door", "http://192.168.1.20", "Optional"]
-                            .map(|hint| cx.new(|cx| InputState::new(w, cx).placeholder(hint)));
+                            .map(|hint| cx.new(|cx| InputState::new(w, cx).placeholder(tr(hint))));
                         let [name, url, user] = fields;
                         let password = cx.new(|cx| InputState::new(w, cx).masked(true));
                         name.update(cx, |f, cx| f.focus(w, cx));
@@ -307,7 +321,7 @@ impl Render for Viewer {
             .gap_6()
             .child(header);
         if self.busy {
-            root = root.child("Working…")
+            root = root.child(tr("Working…"))
         }
         if !self.message.is_empty() {
             root = root.child(div().text_color(rgb(0xffb581)).child(self.message.clone()))
@@ -320,6 +334,12 @@ impl Render for Viewer {
     }
 }
 fn main() {
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
+    gpui_component::set_locale(language(&locale));
     gpui_platform::application().run(|cx| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
@@ -348,7 +368,19 @@ fn columns(width: f32) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::columns;
+    use super::{columns, language};
+    #[rstest::rstest]
+    #[case("pt_BR.UTF-8", "Câmeras")]
+    #[case("pt-BR", "Câmeras")]
+    #[case("en_US.UTF-8", "Cameras")]
+    #[case("C", "Cameras")]
+    fn translates_desktop_locale(#[case] locale: &str, #[case] expected: &str) {
+        pretty_assertions::assert_eq!(
+            rust_i18n::t!("Cameras", locale = language(locale)).as_ref(),
+            expected
+        );
+    }
+
     #[rstest::rstest]
     #[case(600., 1)]
     #[case(800., 2)]

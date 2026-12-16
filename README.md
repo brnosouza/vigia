@@ -30,3 +30,7 @@ cargo nextest run --workspace
 ```
 
 Install the runner with `cargo install cargo-nextest --locked` if needed. For faster iteration, target a crate with `cargo nextest run -p video`, `-p catalog`, `-p onvif`, or `-p onvif-viewer`.
+
+## Language
+
+The viewer follows `LC_ALL`, then `LC_MESSAGES`, then `LANG`. Portuguese locales use Brazilian Portuguese. Other locales use English. Run `LC_ALL=pt_BR.UTF-8 just run` or `LC_ALL=C just run` to override. Add translations in `crates/viewer/locales/` and register the locale in `language()`.
