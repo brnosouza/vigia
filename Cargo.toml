@@ -1,0 +1,22 @@
+[package]
+name = "onvif-viewer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# GPUI depends on xattr 0.2, which still references ENOATTR.
+libc = "=0.2.189"
+gpui = "0.2.2"
+gpui-component = "0.5"
+image = "0.25"
+catalog = { path = "crates/catalog" }
+onvif = { path = "crates/onvif" }
+video = { path = "crates/video" }
+anyhow = "1"
+
+[profile.dev]
+debug = 0
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
