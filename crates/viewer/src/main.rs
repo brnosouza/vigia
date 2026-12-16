@@ -317,16 +317,10 @@ impl Render for Viewer {
         }
     }
 }
-fn main() -> anyhow::Result<()> {
-    Application::new().run(|cx| {
+fn main() {
+    gpui_platform::application().run(|cx| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit()
-            }
-        })
-        .detach();
         cx.open_window(
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
@@ -341,10 +335,9 @@ fn main() -> anyhow::Result<()> {
                 cx.new(|cx| Root::new(view, window, cx))
             },
         )
-        .expect("open viewer window");
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
-    Ok(())
 }
 
 fn columns(width: f32) -> usize {

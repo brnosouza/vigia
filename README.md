@@ -1,6 +1,12 @@
 # ONVIF Viewer
 
-Linux desktop viewer built with Rust and GPUI. Requires FFmpeg on PATH, a Wayland or X11 display, and a working Secret Service keyring with `secret-tool` for password-protected cameras.
+Linux desktop viewer built with Rust and GPUI. Requires a Wayland session, a compatible graphics driver, FFmpeg on PATH, and a working Secret Service keyring with `secret-tool` for password-protected cameras.
+
+Fedora build dependencies
+
+```sh
+sudo dnf install gcc pkgconf-pkg-config fontconfig-devel wayland-devel libxkbcommon-devel vulkan-loader
+```
 
 ```sh
 cargo run

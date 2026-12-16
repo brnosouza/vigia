@@ -14,11 +14,10 @@ video = { path = "crates/video" }
 anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"
-gpui = "0.2.2"
-gpui-component = "0.5"
+gpui = { version = "0.3", default-features = false }
+gpui_platform = { version = "0.3", default-features = false, features = ["wayland"] }
+gpui-component = "1"
 image = "0.25"
-# GPUI pulls in xattr 0.2, which still references ENOATTR.
-libc = "=0.2.189"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
