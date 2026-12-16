@@ -23,13 +23,17 @@ const APP_NAME: &str = "Vigia";
 
 mod player;
 mod settings;
+struct CameraForm {
+    index: Option<usize>,
+    fields: [Entity<InputState>; 4],
+}
 struct Viewer {
     feed_focus: FocusHandle,
     settings: Settings,
     draft: Option<Settings>,
     player: Option<player::Player>,
     cameras: Vec<Camera>,
-    form: Option<[Entity<InputState>; 4]>,
+    form: Option<CameraForm>,
     found: Vec<String>,
     busy: bool,
     message: String,
@@ -98,57 +102,100 @@ impl Viewer {
         .detach();
     }
 
-    fn add_form(&self, fields: &[Entity<InputState>; 4], cx: &mut Context<Self>) -> Div {
-        let mut form = panel(cx).w_full().max_w(px(560.)).gap_4().child(
-            row()
-                .justify_between()
-                .child(
-                    row()
-                        .gap_2()
-                        .child(IconName::Network)
-                        .child(tr("Local network")),
-                )
-                .child(
-                    Button::new("discover")
-                        .icon(IconName::Search)
-                        .label(tr("Discover on LAN"))
-                        .disabled(self.busy)
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.job(cx, onvif::discover, |s, list, _| {
-                                if list.is_empty() {
-                                    s.message = tr("No cameras found. Enter device URL manually.")
-                                }
-                                s.found = list;
-                            })
-                        })),
-                ),
-        );
-        for (i, url) in self.found.iter().cloned().enumerate() {
-            form = form.child(
-                Button::new(("device", i))
-                    .label(url.clone())
-                    .disabled(self.busy)
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        if let Some(fields) = &s.form {
-                            fields[1].update(cx, |f, cx| f.set_value(url.clone(), w, cx));
-                        }
-                        s.found.clear();
-                        cx.notify();
-                    })),
-            );
+    fn open_form(&mut self, index: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
+        self.removing = None;
+        self.message.clear();
+        self.found.clear();
+        let [name, url, user] = ["Front door", "http://192.168.1.20", "Optional"]
+            .map(|hint| cx.new(|cx| InputState::new(w, cx).placeholder(tr(hint))));
+        let password = cx.new(|cx| InputState::new(w, cx).masked(true));
+        if let Some(i) = index {
+            let camera = &self.cameras[i];
+            name.update(cx, |f, cx| f.set_value(camera.name.clone(), w, cx));
+            user.update(cx, |f, cx| f.set_value(camera.user.clone(), w, cx));
         }
-        for (field, label) in fields.iter().zip([
-            "Camera name",
-            "ONVIF device URL or RTSP stream",
-            "Username",
-            "Password",
-        ]) {
+        name.update(cx, |f, cx| f.focus(w, cx));
+        self.form = Some(CameraForm {
+            index,
+            fields: [name, url, user, password],
+        });
+        cx.notify();
+    }
+
+    fn camera_form(&self, editor: &CameraForm, cx: &mut Context<Self>) -> Div {
+        let mut form = panel(cx).w_full().max_w(px(560.)).gap_4();
+        let index = editor.index;
+        if let Some(i) = index {
+            form = form.child(
+                row()
+                    .child(IconName::Globe)
+                    .child(camera_address(&self.cameras[i].url).1.to_owned()),
+            );
+        } else {
+            form = form.child(
+                row()
+                    .justify_between()
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(IconName::Network)
+                            .child(tr("Local network")),
+                    )
+                    .child(
+                        Button::new("discover")
+                            .icon(IconName::Search)
+                            .label(tr("Discover on LAN"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.job(cx, onvif::discover, |s, list, _| {
+                                    if list.is_empty() {
+                                        s.message =
+                                            tr("No cameras found. Enter device URL manually.")
+                                    }
+                                    s.found = list;
+                                })
+                            })),
+                    ),
+            );
+            for (i, url) in self.found.iter().cloned().enumerate() {
+                form = form.child(
+                    Button::new(("device", i))
+                        .label(url.clone())
+                        .disabled(self.busy)
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            if let Some(editor) = &s.form {
+                                editor.fields[1]
+                                    .update(cx, |f, cx| f.set_value(url.clone(), w, cx));
+                            }
+                            s.found.clear();
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        for (i, (field, label)) in editor
+            .fields
+            .iter()
+            .zip([
+                "Camera name",
+                "ONVIF device URL or RTSP stream",
+                "Username",
+                "Password",
+            ])
+            .enumerate()
+        {
+            if index.is_some() && i == 1 {
+                continue;
+            }
             form = form.child(
                 column()
                     .gap_1()
                     .child(tr(label))
                     .child(Input::new(field).disabled(self.busy)),
             );
+        }
+        if index.is_some_and(|i| !self.cameras[i].user.is_empty()) {
+            form=form.child(div().text_sm().text_color(cx.theme().muted_foreground).child(tr("Leave the password blank to keep it. Clear both fields to remove credentials.")));
         }
         form.child(
             row()
@@ -166,20 +213,41 @@ impl Viewer {
                 .child(
                     Button::new("save")
                         .primary()
-                        .label(tr("Save camera"))
+                        .label(tr(if index.is_some() {
+                            "Save changes"
+                        } else {
+                            "Save camera"
+                        }))
                         .disabled(self.busy)
-                        .on_click(cx.listener(|s, _, _, cx| {
+                        .on_click(cx.listener(move |s, _, _, cx| {
                             let [name, url, user, password] = s
                                 .form
                                 .as_ref()
                                 .unwrap()
+                                .fields
                                 .each_ref()
                                 .map(|f| f.read(cx).value());
+                            let existing = index.map(|i| s.cameras[i].clone());
                             s.job(
                                 cx,
-                                move || catalog::add(&name, &url, &user, &password),
-                                |s, camera, _| {
-                                    s.cameras.push(camera);
+                                move || {
+                                    catalog::save_camera(
+                                        existing.as_ref(),
+                                        &name,
+                                        &url,
+                                        &user,
+                                        &password,
+                                    )
+                                },
+                                move |s, (camera, warning), _| {
+                                    if let Some(i) = index {
+                                        s.cameras[i] = camera;
+                                    } else {
+                                        s.cameras.push(camera);
+                                    }
+                                    if let Some(warning) = warning {
+                                        s.message = tr(warning);
+                                    }
                                     s.form = None;
                                 },
                             );
@@ -260,7 +328,7 @@ impl Viewer {
                                     .child(address.to_owned()),
                             ),
                     );
-                let mut actions = row().mt_2().flex_wrap().justify_between();
+                let mut actions = row().mt_2().gap_1().flex_wrap().justify_between();
                 if !confirm {
                     actions = actions.child(
                         Button::new(("watch", i))
@@ -281,6 +349,14 @@ impl Viewer {
                                     },
                                 );
                             })),
+                    );
+                }
+                if !confirm {
+                    actions = actions.child(
+                        Button::new(("edit", i))
+                            .label(tr("Edit"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |s, _, w, cx| s.open_form(Some(i), w, cx))),
                     );
                 }
                 if confirm {
@@ -368,6 +444,8 @@ impl Viewer {
                 .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(
                     if self.draft.is_some() {
                         tr("Settings")
+                    } else if self.form.as_ref().is_some_and(|f| f.index.is_some()) {
+                        tr("Edit camera")
                     } else if self.form.is_some() {
                         tr("Add camera")
                     } else {
@@ -408,20 +486,7 @@ impl Viewer {
                             .icon(IconName::Plus)
                             .label(tr("Add camera"))
                             .disabled(self.busy)
-                            .on_click(cx.listener(|s, _, w, cx| {
-                                s.removing = None;
-                                s.message.clear();
-                                s.found.clear();
-                                let fields =
-                                    ["Front door", "http://192.168.1.20", "Optional"].map(|hint| {
-                                        cx.new(|cx| InputState::new(w, cx).placeholder(tr(hint)))
-                                    });
-                                let [name, url, user] = fields;
-                                let password = cx.new(|cx| InputState::new(w, cx).masked(true));
-                                name.update(cx, |f, cx| f.focus(w, cx));
-                                s.form = Some([name, url, user, password]);
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|s, _, w, cx| s.open_form(None, w, cx))),
                     ),
             );
         }
@@ -448,7 +513,7 @@ impl Viewer {
         if let Some(draft) = self.draft {
             root.child(self.settings_menu(draft, cx)).into_any_element()
         } else if let Some(fields) = &self.form {
-            root.child(self.add_form(fields, cx)).into_any_element()
+            root.child(self.camera_form(fields, cx)).into_any_element()
         } else {
             root.child(self.grid(window, cx)).into_any_element()
         }

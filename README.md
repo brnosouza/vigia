@@ -18,6 +18,7 @@ cargo run
 3. Save and select **Open feed**. ONVIF uses WS-Security PasswordDigest and the first Media1 profile. Advertised services and streams must match the device host.
 4. Use the arrow pad or keyboard arrows to pan and tilt. Scroll over video or press the zoom buttons to adjust zoom. Choose **Camera PTZ** or **Digital** on supported cameras. Digital pan requires zooming in first. Direct RTSP uses digital controls only.
 5. Enable motion detection to highlight changes while watching. Detection runs locally on the full frame. Camera movement and lighting changes can trigger alerts.
+6. Select **Edit** to rename a camera or change its saved login. Leave the password blank to keep it, or clear both username and password for anonymous access. These changes affect Vigia only.
 
 Camera metadata, including URLs, lives in `~/.config/onvif-viewer/cameras.json`. Keep secrets out of URLs. Passwords go into the desktop keyring. **Remove** deletes the local entry after confirmation.
 

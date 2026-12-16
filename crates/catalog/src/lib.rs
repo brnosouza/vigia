@@ -14,6 +14,8 @@ pub struct Camera {
     pub name: String,
     pub url: String,
     pub user: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secret_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -70,40 +72,84 @@ pub fn load() -> Result<Vec<Camera>> {
     }
 }
 
-pub fn add(name: &str, url: &str, user: &str, password: &str) -> Result<Camera> {
-    let name = name.trim();
-    let user = user.trim();
-    if name.is_empty() || user.is_empty() != password.is_empty() {
-        bail!("name is required, and username and password must both be set or both be empty")
-    }
-    let url = normalize_url(url)?;
-    let cam = Camera {
-        id: Uuid::new_v4().to_string(),
-        name: name.into(),
-        url,
-        user: user.into(),
-    };
+pub fn save_camera(
+    existing: Option<&Camera>,
+    name: &str,
+    url: &str,
+    user: &str,
+    password: &str,
+) -> Result<(Camera, Option<&'static str>)> {
     let mut cameras = load()?;
-    if !password.is_empty() {
-        secret("store", &cam.id, Some(password))?;
+    let mut camera = match existing {
+        Some(old) => old.clone(),
+        None => Camera {
+            id: Uuid::new_v4().to_string(),
+            name: String::new(),
+            url: normalize_url(url)?,
+            user: String::new(),
+            secret_id: None,
+        },
+    };
+    camera.edit(name, user, password)?;
+    if let Some(old) = existing {
+        let slot = cameras
+            .iter_mut()
+            .find(|c| **c == *old)
+            .context("Camera changed. Reopen Vigia and try again.")?;
+        *slot = camera.clone();
+    } else {
+        cameras.push(camera.clone());
     }
-    cameras.push(cam.clone());
+    // Stage replacements separately so a failed file write leaves the old password usable.
+    if !password.is_empty() {
+        secret("store", camera.key(), Some(password))?;
+    }
     if let Err(e) = save(&cameras) {
         if !password.is_empty() {
-            let _ = secret("clear", &cam.id, None);
+            let _ = secret("clear", camera.key(), None);
         }
         return Err(e);
     }
-    Ok(cam)
+    let mut warning = None;
+    if let Some(old) = existing
+        && !old.user.is_empty()
+        && (camera.user.is_empty() || old.key() != camera.key())
+        && secret("clear", old.key(), None).is_err()
+    {
+        warning = Some("Camera saved. Could not clear old credentials.");
+    }
+    Ok((camera, warning))
 }
 
 impl Camera {
+    fn key(&self) -> &str {
+        self.secret_id.as_deref().unwrap_or(&self.id)
+    }
+
+    fn edit(&mut self, name: &str, user: &str, password: &str) -> Result<()> {
+        let (name, user) = (name.trim(), user.trim());
+        if name.is_empty()
+            || (user.is_empty() && !password.is_empty())
+            || (!user.is_empty() && self.user.is_empty() && password.is_empty())
+        {
+            bail!("name is required, and username and password must both be set or both be empty")
+        }
+        if !password.is_empty() && !self.user.is_empty() {
+            self.secret_id = Some(Uuid::new_v4().to_string());
+        } else if user.is_empty() {
+            self.secret_id = None;
+        }
+        self.name = name.into();
+        self.user = user.into();
+        Ok(())
+    }
+
     pub fn password(&self) -> Result<String> {
         if self.user.is_empty() {
             return Ok(String::new());
         }
         let output = Command::new("secret-tool")
-            .args(["lookup", "app", "onvif-viewer", "camera", &self.id])
+            .args(["lookup", "app", "onvif-viewer", "camera", self.key()])
             .output()
             .context("secret service unavailable")?;
         if !output.status.success() {
@@ -120,10 +166,10 @@ impl Camera {
             bail!("camera no longer exists")
         }
         save(&cameras)?;
-        if !self.user.is_empty() && secret("clear", &self.id, None).is_err() {
+        if !self.user.is_empty() && secret("clear", self.key(), None).is_err() {
             return Ok(Some(format!(
                 "Camera removed. Keyring entry {} could not be cleared.",
-                self.id
+                self.key()
             )));
         }
         Ok(None)
@@ -217,6 +263,32 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
     #[rstest::rstest]
+    #[case("operator", "", true)]
+    #[case("operator", "new password", false)]
+    fn edit_legacy_camera(#[case] user: &str, #[case] password: &str, #[case] keep_key: bool) {
+        let mut camera: Camera = serde_json::from_str(
+            r#"{"id":"old","name":"Door","url":"rtsp://cam/live","user":"admin"}"#,
+        )
+        .unwrap();
+        camera.edit(" Hall ", user, password).unwrap();
+        assert_eq!(
+            (&*camera.name, &*camera.user, &*camera.id, &*camera.url),
+            ("Hall", user, "old", "rtsp://cam/live")
+        );
+        assert_eq!(camera.key() == "old", keep_key);
+        assert!(
+            !serde_json::to_string(&camera)
+                .unwrap()
+                .contains("new password")
+        );
+        camera.edit("Hall", "", "").unwrap();
+        assert_eq!(camera.password().unwrap(), "");
+        assert!(camera.edit("Hall", "admin", "").is_err());
+        assert!(camera.edit("Hall", "", "pass").is_err());
+        assert!(camera.edit(" ", "", "").is_err());
+    }
+
+    #[rstest::rstest]
     fn settings_round_trip_and_default_missing_fields() {
         let settings: Settings =
             serde_json::from_str(r#"{"language":"Portuguese","motion":true}"#).unwrap();
@@ -260,6 +332,7 @@ fn catalog_contains_only_camera_metadata() {
         name: "Door".into(),
         url: "rtsp://cam/live".into(),
         user: "admin".into(),
+        secret_id: None,
     };
     pretty_assertions::assert_eq!(
         serde_json::to_value(&camera).unwrap(),
