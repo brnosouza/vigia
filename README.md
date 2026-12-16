@@ -120,7 +120,7 @@ Install the runner with `cargo install cargo-nextest --locked` if needed. For fa
 
 ### Language
 
-The viewer follows `LC_ALL`, then `LC_MESSAGES`, then `LANG`. Portuguese locales use Brazilian Portuguese. Other locales use English. Run `LC_ALL=pt_BR.UTF-8 just run` or `LC_ALL=C just run` to override. Add translations in `crates/viewer/locales/` and register the locale in `language()`.
+Choose English or Brazilian Portuguese in Settings to override the system language. System mode uses `sys_locale` to detect the system language. Portuguese locales use Brazilian Portuguese. Other locales use English. Add translations in `crates/viewer/locales/` and register the locale in `language()`.
 
 ## License
 

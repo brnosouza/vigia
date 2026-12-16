@@ -7,13 +7,7 @@ pub(super) fn apply(settings: Settings, cx: &mut App) {
         English => "en",
         Portuguese => "pt-BR",
         System => {
-            let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
-                .into_iter()
-                .filter_map(|key| std::env::var(key).ok())
-                .find(|v| !v.is_empty());
-            // Finder-launched applications commonly have no LANG.
-            #[cfg(target_os = "macos")]
-            let locale = locale.or_else(sys_locale::get_locale);
+            let locale = sys_locale::get_locale();
             language(locale.as_deref().unwrap_or_default().trim())
         }
     };
