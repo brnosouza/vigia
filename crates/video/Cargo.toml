@@ -8,5 +8,5 @@ anyhow.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-rstest.workspace = true
-pretty_assertions.workspace = true
+rstest = "0.26"
+pretty_assertions = "1"

@@ -8,8 +8,6 @@ edition = "2024"
 version = "0.1.0"
 
 [workspace.dependencies]
-rstest = "0.26"
-pretty_assertions = "1"
 catalog = { path = "crates/catalog" }
 onvif = { path = "crates/onvif" }
 video = { path = "crates/video" }
