@@ -1,4 +1,4 @@
-# ONVIF Viewer
+# Vigia
 
 Linux desktop viewer built with Rust and GPUI. Requires a Wayland session, a compatible graphics driver, FFmpeg 9 shared libraries with support for your camera's codec, and a working Secret Service keyring with `secret-tool` for password-protected cameras. Playback uses `ffmpeg-next` in-process.
 
@@ -37,7 +37,7 @@ The viewer follows `LC_ALL`, then `LC_MESSAGES`, then `LANG`. Portuguese locales
 
 ## Desktop installation
 
-Install `just` and `desktop-file-utils`, then run `just install` as your desktop user. It builds the release binary, installs it in `~/.local/bin`, and adds ONVIF Viewer to the desktop app menu. The launcher and SVG icon use `$XDG_DATA_HOME` (default `~/.local/share`). Run the same command again to update.
+Install `just` and `desktop-file-utils`, then run `just install` as your desktop user. It builds the release binary, installs it in `~/.local/bin`, and adds Vigia to the desktop app menu. The launcher and SVG icon use `$XDG_DATA_HOME` (default `~/.local/share`). Run the same command again to update.
 
 ## Settings
 

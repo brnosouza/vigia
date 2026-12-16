@@ -19,6 +19,8 @@ fn language(locale: &str) -> &'static str {
     }
 }
 
+const APP_NAME: &str = "Vigia";
+
 mod player;
 mod settings;
 struct Viewer {
@@ -98,22 +100,19 @@ impl Viewer {
 
     fn add_form(&self, fields: &[Entity<InputState>; 4], cx: &mut Context<Self>) -> Div {
         let mut form = panel(cx).w_full().max_w(px(560.)).gap_4().child(
-            row()
-                .justify_between()
-                .child(div().text_xl().child(tr("Add camera")))
-                .child(
-                    Button::new("discover")
-                        .label(tr("Discover on LAN"))
-                        .disabled(self.busy)
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.job(cx, onvif::discover, |s, list, _| {
-                                if list.is_empty() {
-                                    s.message = tr("No cameras found. Enter device URL manually.")
-                                }
-                                s.found = list;
-                            })
-                        })),
-                ),
+            row().justify_between().child(IconName::Network).child(
+                Button::new("discover")
+                    .label(tr("Discover on LAN"))
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.job(cx, onvif::discover, |s, list, _| {
+                            if list.is_empty() {
+                                s.message = tr("No cameras found. Enter device URL manually.")
+                            }
+                            s.found = list;
+                        })
+                    })),
+            ),
         );
         for (i, url) in self.found.iter().cloned().enumerate() {
             form = form.child(
@@ -294,7 +293,7 @@ impl Render for Viewer {
                         .border_color(rgb(0x38bda9))
                         .bg(rgb(0x122939)),
                 )
-                .child("ONVIF Viewer"),
+                .child(APP_NAME),
         );
         column()
             .size_full()
@@ -312,21 +311,27 @@ impl Viewer {
                 .into_any_element();
         }
         let mut header = row().w_full().justify_between().child(
-            column()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().primary)
-                        .child("ONVIF   /   VIEWER"),
-                )
+            row()
                 .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(
                     if self.draft.is_some() {
                         tr("Settings")
+                    } else if self.form.is_some() {
+                        tr("Add camera")
                     } else {
-                        format!("{}   {}", tr("Cameras"), self.cameras.len())
+                        tr("Cameras")
                     },
-                )),
+                ))
+                .when(self.form.is_none() && self.draft.is_none(), |r| {
+                    r.child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .rounded_full()
+                            .bg(cx.theme().secondary)
+                            .px_2()
+                            .child(self.cameras.len().to_string()),
+                    )
+                }),
         );
         if self.form.is_none() && self.draft.is_none() {
             header = header.child(
@@ -397,7 +402,7 @@ fn window_options() -> WindowOptions {
     WindowOptions {
         app_id: Some(env!("CARGO_PKG_NAME").into()),
         titlebar: Some(TitlebarOptions {
-            title: Some("ONVIF Viewer".into()),
+            title: Some(APP_NAME.into()),
             ..TitleBar::title_bar_options()
         }),
         window_decorations: Some(WindowDecorations::Client),
@@ -439,7 +444,7 @@ mod tests {
         assert!(options.app_owns_titlebar_drag);
         pretty_assertions::assert_eq!(
             options.titlebar.unwrap().title.as_deref(),
-            Some("ONVIF Viewer")
+            Some(super::APP_NAME)
         );
     }
 
@@ -447,6 +452,10 @@ mod tests {
     fn launcher_matches_wayland_app_id() {
         let desktop = include_str!("../../../assets/onvif-viewer.desktop");
         let id = env!("CARGO_PKG_NAME");
+        pretty_assertions::assert_eq!(
+            desktop.lines().find_map(|line| line.strip_prefix("Name=")),
+            Some(super::APP_NAME)
+        );
         for key in ["Icon=", "Exec="] {
             pretty_assertions::assert_eq!(
                 desktop.lines().find_map(|line| line.strip_prefix(key)),
