@@ -1,22 +1,31 @@
-[package]
-name = "onvif-viewer"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/viewer"]
 
-[dependencies]
-# GPUI depends on xattr 0.2, which still references ENOATTR.
-libc = "=0.2.189"
-gpui = "0.2.2"
-gpui-component = "0.5"
-image = "0.25"
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+
+[workspace.dependencies]
 catalog = { path = "crates/catalog" }
 onvif = { path = "crates/onvif" }
 video = { path = "crates/video" }
 anyhow = "1"
+base64 = "0.22"
+chrono = "0.4"
+gpui = "0.2.2"
+gpui-component = "0.5"
+image = "0.25"
+# GPUI pulls in xattr 0.2, which still references ENOATTR.
+libc = "=0.2.189"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
 
 [profile.dev]
 debug = 0
-
-[workspace]
-resolver = "3"
-members = ["crates/*"]

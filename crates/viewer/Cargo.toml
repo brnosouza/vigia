@@ -1,0 +1,14 @@
+[package]
+name = "onvif-viewer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+catalog.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+image.workspace = true
+libc.workspace = true
+onvif.workspace = true
+video.workspace = true
