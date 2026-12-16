@@ -345,6 +345,7 @@ fn main() {
         Theme::change(ThemeMode::Dark, None, cx);
         cx.open_window(
             WindowOptions {
+                app_id: Some(env!("CARGO_PKG_NAME").into()),
                 titlebar: Some(TitlebarOptions {
                     title: Some("ONVIF Viewer".into()),
                     ..Default::default()
@@ -369,6 +370,19 @@ fn columns(width: f32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{columns, language};
+
+    #[rstest::rstest]
+    fn launcher_matches_wayland_app_id() {
+        let desktop = include_str!("../../../assets/onvif-viewer.desktop");
+        let id = env!("CARGO_PKG_NAME");
+        for key in ["Icon=", "Exec="] {
+            pretty_assertions::assert_eq!(
+                desktop.lines().find_map(|line| line.strip_prefix(key)),
+                Some(id)
+            );
+        }
+    }
+
     #[rstest::rstest]
     #[case("pt_BR.UTF-8", "Câmeras")]
     #[case("pt-BR", "Câmeras")]

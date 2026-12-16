@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>ONVIF Viewer</title>
+  <defs>
+    <linearGradient id="body" x2="0" y2="1">
+      <stop stop-color="#304254"/>
+      <stop offset="1" stop-color="#101923"/>
+    </linearGradient>
+    <linearGradient id="lens" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#b4ffea"/>
+      <stop offset=".55" stop-color="#58e1bf"/>
+      <stop offset="1" stop-color="#16aeb2"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="9" width="116" height="116" rx="29" fill="#07121c"/>
+  <rect x="6" y="4" width="116" height="116" rx="29" fill="url(#body)"/>
+  <path d="M26 46V33q0-8 8-8h13m55 53v13q0 8-8 8H81M47 99H34q-8 0-8-8V78"
+        fill="none" stroke="#dcecf5" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="64" cy="62" r="31" fill="url(#lens)"/>
+  <circle cx="64" cy="62" r="21" fill="#102332"/>
+  <circle cx="64" cy="62" r="12" fill="#286784"/>
+  <circle cx="69" cy="57" r="6" fill="#bcfff0"/>
+  <circle cx="97" cy="29" r="7" fill="#ff7969"/>
+</svg>
